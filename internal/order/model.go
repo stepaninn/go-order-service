@@ -1,6 +1,9 @@
 package order
 
-import "time"
+import (
+	"errors"
+	"time"
+)
 
 type Status string
 
@@ -9,6 +12,13 @@ const (
 	StatusProcessing Status = "processing"
 	StatusCompleted  Status = "completed"
 	StatusCancelled  Status = "cancelled"
+)
+
+var (
+	ErrOrderNotFound           = errors.New("order not found")
+	ErrInvalidOrder            = errors.New("invalid order")
+	ErrInvalidStatus           = errors.New("invalid status")
+	ErrInvalidStatusTransition = errors.New("invalid status transition")
 )
 
 func (s Status) Valid() bool {
@@ -21,23 +31,23 @@ func (s Status) Valid() bool {
 }
 
 type Item struct {
-	Name     string `json:"name"`
-	Quantity int    `json:"quantity"`
-	Price    int64  `json:"price"`
+	Name     string `json:"name" db:"name"`
+	Quantity int    `json:"quantity" db:"quantity"`
+	Price    int64  `json:"price" db:"price"`
 }
 
 type StatusChange struct {
-	Status    Status    `json:"status"`
-	ChangedAt time.Time `json:"changed_at"`
+	Status    Status    `json:"status" db:"status"`
+	ChangedAt time.Time `json:"changed_at" db:"changed_at"`
 }
 
 type Order struct {
-	ID         int64          `json:"id"`
-	Items      []Item         `json:"items"`
-	TotalPrice int64          `json:"total_price"`
-	Status     Status         `json:"status"`
-	CreatedAt  time.Time      `json:"created_at"`
-	History    []StatusChange `json:"-"`
+	ID         int64          `json:"id" db:"id"`
+	Items      []Item         `json:"items" db:"-"`
+	TotalPrice int64          `json:"total_price" db:"total_price"`
+	Status     Status         `json:"status" db:"status"`
+	CreatedAt  time.Time      `json:"created_at" db:"created_at"`
+	History    []StatusChange `json:"-" db:"-"`
 }
 
 type CreateOrderInput struct {

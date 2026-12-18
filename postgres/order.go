@@ -1,0 +1,252 @@
+package postgres
+
+import (
+	"context"
+	"time"
+
+	"example.com/order-service/internal/order"
+
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jmoiron/sqlx"
+)
+
+type OrderRepository struct {
+	db *sqlx.DB
+}
+
+func NewOrderRepository(ctx context.Context, dsn string) (*OrderRepository, error) {
+	db, err := sqlx.Open("pgx", dsn)
+	if err != nil {
+		return nil, parseError(err)
+	}
+
+	// TODO: подумать какие тут числа ставить
+	db.SetMaxOpenConns(10)
+	db.SetMaxIdleConns(5)
+	db.SetConnMaxLifetime(30 * time.Minute)
+
+	pingCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+
+	if err := db.PingContext(pingCtx); err != nil {
+		db.Close()
+		return nil, parseError(err)
+	}
+
+	return &OrderRepository{db}, nil
+}
+
+func cloneOrder(o order.Order) order.Order {
+	cloned := o
+
+	if o.Items != nil {
+		cloned.Items = make([]order.Item, len(o.Items))
+		copy(cloned.Items, o.Items)
+	}
+	if o.History != nil {
+		cloned.History = make([]order.StatusChange, len(o.History))
+		copy(cloned.History, o.History)
+	}
+
+	return cloned
+}
+
+// TODO: написать парсер ошибок
+func parseError(err error) error {
+	return err
+}
+
+func (r *OrderRepository) CreateOrder(ctx context.Context, value order.Order) (order.Order, error) {
+	const orders_query = `
+		INSERT INTO orders (total_price, status)
+		VALUES ($1, $2)
+		RETURNING id, created_at
+	`
+	const items_query = `
+		INSERT INTO items (order_id, name, quantity, price)
+		VALUES ($1, $2, $3, $4)
+	`
+	const history_query = `
+		INSERT INTO history (order_id, changed_at, status)
+		VALUES ($1, $2, $3)
+	`
+
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return order.Order{}, parseError(err)
+	}
+	defer tx.Rollback()
+
+	orderData := struct {
+		ID        int64     `db:"id"`
+		CreatedAt time.Time `db:"created_at"`
+	}{}
+
+	if err := tx.GetContext(ctx, &orderData, orders_query, value.TotalPrice, value.Status); err != nil {
+
+		return order.Order{}, parseError(err)
+	}
+
+	for _, item := range value.Items {
+		if _, err := tx.ExecContext(ctx, items_query, orderData.ID, item.Name, item.Quantity, item.Price); err != nil {
+			return order.Order{}, parseError(err)
+		}
+	}
+
+	o := cloneOrder(value)
+	o.CreatedAt = orderData.CreatedAt
+	o.ID = orderData.ID
+
+	initialChange := order.StatusChange{
+		Status:    o.Status,
+		ChangedAt: o.CreatedAt,
+	}
+	if _, err := tx.ExecContext(ctx, history_query, o.ID, initialChange.ChangedAt, initialChange.Status); err != nil {
+		return order.Order{}, parseError(err)
+	}
+
+	o.History = []order.StatusChange{initialChange}
+
+	if err := tx.Commit(); err != nil {
+		return order.Order{}, parseError(err)
+	}
+
+	return o, nil
+}
+
+func (r *OrderRepository) GetOrderByID(ctx context.Context, id int64) (order.Order, error) {
+	const orders_query = `
+		SELECT id, total_price, status, created_at
+		FROM orders
+		WHERE id = $1
+	`
+	const items_query = `
+		SELECT name, quantity, price
+		FROM items
+		WHERE order_id = $1
+		ORDER BY id
+	`
+	const history_query = `
+		SELECT status, changed_at
+		FROM history
+		WHERE order_id = $1
+		ORDER BY changed_at, id
+	`
+
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return order.Order{}, parseError(err)
+	}
+	defer tx.Rollback()
+
+	var o order.Order
+	if err := tx.GetContext(ctx, &o, orders_query, id); err != nil {
+		return order.Order{}, parseError(err)
+	}
+
+	if err := tx.SelectContext(ctx, &o.Items, items_query, o.ID); err != nil {
+		return order.Order{}, parseError(err)
+	}
+
+	if err := tx.SelectContext(ctx, &o.History, history_query, o.ID); err != nil {
+		return order.Order{}, parseError(err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return order.Order{}, parseError(err)
+	}
+
+	return o, nil
+}
+
+func (r *OrderRepository) ListOrders(ctx context.Context) ([]order.Order, error) {
+	const orders_query = `
+		SELECT id, total_price, status, created_at
+		FROM orders
+		ORDER BY created_at, id
+	`
+	const items_query = `
+		SELECT name, quantity, price
+		FROM items
+		WHERE order_id = $1
+		ORDER BY id
+	`
+	const history_query = `
+		SELECT status, changed_at
+		FROM history
+		WHERE order_id = $1
+		ORDER BY changed_at, id;
+	`
+
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return []order.Order{}, parseError(err)
+	}
+	defer tx.Rollback()
+
+	orders := make([]order.Order, 0)
+
+	if err := tx.SelectContext(ctx, &orders, orders_query); err != nil {
+		return []order.Order{}, parseError(err)
+	}
+
+	for i := range orders {
+		if err := tx.SelectContext(ctx, &orders[i].Items, items_query, orders[i].ID); err != nil {
+			return []order.Order{}, parseError(err)
+		}
+
+		if err := tx.SelectContext(ctx, &orders[i].History, history_query, orders[i].ID); err != nil {
+			return []order.Order{}, parseError(err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return []order.Order{}, parseError(err)
+	}
+
+	return orders, nil
+}
+
+func (r *OrderRepository) UpdateStatus(ctx context.Context, id int64, from, to order.Status) (order.StatusChange, error) {
+	const orders_query = `
+		UPDATE orders
+		SET status = $1
+		WHERE id = $2 AND status = $3
+	`
+	const history_query = `
+		INSERT INTO history (order_id, status)
+		VALUES ($1, $2)
+		RETURNING status, changed_at
+	`
+
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return order.StatusChange{}, parseError(err)
+	}
+	defer tx.Rollback()
+
+	res, err := tx.ExecContext(ctx, orders_query, to, id, from)
+	if err != nil {
+		return order.StatusChange{}, parseError(err)
+	}
+
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return order.StatusChange{}, parseError(err)
+	}
+
+	if affected == 0 {
+		return order.StatusChange{}, order.ErrInvalidStatusTransition
+	}
+	var s order.StatusChange
+
+	if err := tx.GetContext(ctx, &s, history_query, id, to); err != nil {
+		return order.StatusChange{}, parseError(err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return order.StatusChange{}, parseError(err)
+	}
+
+	return s, nil
+}
