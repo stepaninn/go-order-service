@@ -1,0 +1,29 @@
+-- +goose Up
+
+CREATE TABLE IF NOT EXISTS orders (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    total_price BIGINT NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'new',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS items (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    order_id BIGINT NOT NULL REFERENCES orders (id),
+    name TEXT NOT NULL,
+    quantity INT NOT NULL CHECK (quantity > 0),
+    price BIGINT NOT NULL CHECK (price > 0)
+);
+
+CREATE TABLE IF NOT EXISTS history (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    order_id BIGINT NOT NULL REFERENCES orders (id),
+    changed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    status TEXT NOT NULL
+);
+
+-- +goose Down
+
+DROP TABLE IF EXISTS history
+DROP TABLE IF EXISTS items
+DROP TABLE IF EXISTS orders
