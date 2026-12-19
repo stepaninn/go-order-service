@@ -38,7 +38,7 @@ func (h *Handler) createOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	o, err := h.service.Create(r.Context(), input)
+	o, err := h.service.CreateOrder(r.Context(), input)
 	if errors.Is(err, order.ErrInvalidOrder) {
 		h.writeJSON(w, r, http.StatusBadRequest, errorResponse{
 			Error: "invalid order",
@@ -80,7 +80,7 @@ func (h *Handler) getOrderByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	o, err := h.service.GetByID(r.Context(), int64(id))
+	o, err := h.service.GetOrderByID(r.Context(), int64(id))
 	if errors.Is(err, order.ErrOrderNotFound) {
 		h.writeJSON(w, r, http.StatusNotFound, errorResponse{
 			Error: "order not found",
@@ -110,7 +110,7 @@ func (h *Handler) getOrderByID(w http.ResponseWriter, r *http.Request) {
 // @Failure 500 {object} errorResponse "Internal server error (INTERNAL_ERROR)"
 // @Router /api/v1/orders [get]
 func (h *Handler) listOrders(w http.ResponseWriter, r *http.Request) {
-	orders, err := h.service.List(r.Context())
+	orders, err := h.service.ListOrders(r.Context())
 	if err != nil {
 		h.logger.ErrorContext(r.Context(), "list orders failed", "error", err, "request_id", RequestID(r.Context()))
 

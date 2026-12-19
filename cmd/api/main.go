@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"os"
+	"time"
 
 	"example.com/order-service/internal/handler"
-	"example.com/order-service/internal/repository/memory"
+	"example.com/order-service/internal/postgres"
 	"example.com/order-service/internal/service"
 )
 
@@ -15,12 +17,23 @@ import (
 // @description REST API for creating and retrieving orders, updating their statuses, and viewing status history
 // @BasePath /
 func main() {
+	dsn := envDSN()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	repository := memory.NewOrderRepository()
+
+	repository, err := postgres.NewOrderRepository(ctx, dsn)
+	if err != nil {
+		logger.Error("create repository error", slog.String("error", err.Error()))
+	}
+	defer repository.Close()
+
 	orderService := service.NewOrderService(repository)
 	router := handler.NewRouter(orderService, logger)
 
-	address := envOrDefault("HTTP_ADDR", ":8080")
+	address := envOrDefault("HTTP_ADDR", "localhost:8080")
 	logger.Info("starting HTTP server", slog.String("address", address))
 
 	server := &http.Server{
@@ -39,4 +52,11 @@ func envOrDefault(key, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+func envDSN() string {
+	if v := os.Getenv("DATABASE_URL"); v != "" {
+		return v
+	}
+	return "postgres://orders_user:orders_password@localhost:5432/orders?sslmode=disable"
 }

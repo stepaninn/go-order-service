@@ -4,9 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"slices"
 	"strings"
-	"time"
 
 	"example.com/order-service/internal/order"
 )
@@ -32,7 +30,7 @@ func validateItem(item order.Item) error {
 	return nil
 }
 
-func (s *OrderService) Create(ctx context.Context, input order.CreateOrderInput) (order.Order, error) {
+func (s *OrderService) CreateOrder(ctx context.Context, input order.CreateOrderInput) (order.Order, error) {
 	if len(input.Items) == 0 {
 		return order.Order{}, fmt.Errorf("no items: %w", order.ErrInvalidOrder)
 	}
@@ -50,21 +48,15 @@ func (s *OrderService) Create(ctx context.Context, input order.CreateOrderInput)
 		total += int64(it.Quantity) * it.Price
 	}
 
-	now := time.Now().UTC()
-
-	return s.repository.Create(ctx, order.Order{
+	return s.repository.CreateOrder(ctx, order.Order{
 		Items:      input.Items,
 		TotalPrice: total,
 		Status:     order.StatusNew,
-		CreatedAt:  now,
-		History: []order.StatusChange{
-			{Status: order.StatusNew, ChangedAt: now},
-		},
 	})
 }
 
-func (s *OrderService) GetByID(ctx context.Context, id int64) (order.Order, error) {
-	o, err := s.repository.GetByID(ctx, id)
+func (s *OrderService) GetOrderByID(ctx context.Context, id int64) (order.Order, error) {
+	o, err := s.repository.GetOrderByID(ctx, id)
 	if err != nil {
 		return order.Order{}, fmt.Errorf("order id %d: %w", id, err)
 	}
@@ -72,12 +64,12 @@ func (s *OrderService) GetByID(ctx context.Context, id int64) (order.Order, erro
 	return o, nil
 }
 
-func (s *OrderService) List(ctx context.Context) ([]order.Order, error) {
-	return s.repository.List(ctx)
+func (s *OrderService) ListOrders(ctx context.Context) ([]order.Order, error) {
+	return s.repository.ListOrders(ctx)
 }
 
 func (s *OrderService) UpdateStatus(ctx context.Context, id int64, status order.Status) (order.Order, error) {
-	o, err := s.GetByID(ctx, id)
+	o, err := s.GetOrderByID(ctx, id)
 	if err != nil {
 		return order.Order{}, err
 	}
@@ -93,22 +85,22 @@ func (s *OrderService) UpdateStatus(ctx context.Context, id int64, status order.
 			"order id %d, transition %q --> %q: %w", id, o.Status, status, order.ErrInvalidStatusTransition)
 	}
 
-	o.Status = status
-	o.History = append(o.History, order.StatusChange{Status: status, ChangedAt: time.Now().UTC()})
+	res, err := s.repository.UpdateStatus(ctx, id, o.Status, status)
+	if err != nil {
+		return order.Order{}, err
+	}
 
-	return s.repository.Update(ctx, o)
+	o.Status = res.Status
+	o.History = append(o.History, res)
+
+	return o, nil
 }
 
 func (s *OrderService) History(ctx context.Context, id int64) ([]order.StatusChange, error) {
-	o, err := s.repository.GetByID(ctx, id)
+	o, err := s.repository.GetOrderByID(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("order id %d: %w", id, err)
 	}
 
-	history := o.History
-	slices.SortStableFunc(history, func(a, b order.StatusChange) int {
-		return a.ChangedAt.Compare(b.ChangedAt)
-	})
-
-	return history, nil
+	return o.History, nil
 }
