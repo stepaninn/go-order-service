@@ -54,6 +54,10 @@ func cloneOrder(o order.Order) order.Order {
 	return cloned
 }
 
+func (r *OrderRepository) Close() error { return r.db.Close() }
+
+func (r *OrderRepository) DB() *sqlx.DB { return r.db }
+
 func (r *OrderRepository) CreateOrder(ctx context.Context, value order.Order) (order.Order, error) {
 	const orders_query = `
 		INSERT INTO orders (total_price, status)
