@@ -12,3 +12,7 @@ coverage.html
 .env
 .idea/
 .vscode/
+
+.env
+.env.*
+!.env.example
