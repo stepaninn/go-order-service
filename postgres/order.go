@@ -2,6 +2,9 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+	"fmt"
 	"time"
 
 	"example.com/order-service/internal/order"
@@ -17,7 +20,7 @@ type OrderRepository struct {
 func NewOrderRepository(ctx context.Context, dsn string) (*OrderRepository, error) {
 	db, err := sqlx.Open("pgx", dsn)
 	if err != nil {
-		return nil, parseError(err)
+		return nil, err
 	}
 
 	// TODO: подумать какие тут числа ставить
@@ -30,7 +33,7 @@ func NewOrderRepository(ctx context.Context, dsn string) (*OrderRepository, erro
 
 	if err := db.PingContext(pingCtx); err != nil {
 		db.Close()
-		return nil, parseError(err)
+		return nil, err
 	}
 
 	return &OrderRepository{db}, nil
@@ -51,11 +54,6 @@ func cloneOrder(o order.Order) order.Order {
 	return cloned
 }
 
-// TODO: написать парсер ошибок
-func parseError(err error) error {
-	return err
-}
-
 func (r *OrderRepository) CreateOrder(ctx context.Context, value order.Order) (order.Order, error) {
 	const orders_query = `
 		INSERT INTO orders (total_price, status)
@@ -73,7 +71,7 @@ func (r *OrderRepository) CreateOrder(ctx context.Context, value order.Order) (o
 
 	tx, err := r.db.BeginTxx(ctx, nil)
 	if err != nil {
-		return order.Order{}, parseError(err)
+		return order.Order{}, err
 	}
 	defer tx.Rollback()
 
@@ -84,12 +82,12 @@ func (r *OrderRepository) CreateOrder(ctx context.Context, value order.Order) (o
 
 	if err := tx.GetContext(ctx, &orderData, orders_query, value.TotalPrice, value.Status); err != nil {
 
-		return order.Order{}, parseError(err)
+		return order.Order{}, fmt.Errorf("create order: %w", err)
 	}
 
-	for _, item := range value.Items {
+	for i, item := range value.Items {
 		if _, err := tx.ExecContext(ctx, items_query, orderData.ID, item.Name, item.Quantity, item.Price); err != nil {
-			return order.Order{}, parseError(err)
+			return order.Order{}, fmt.Errorf("insert item %d for order %d: %w", i, orderData.ID, err)
 		}
 	}
 
@@ -97,18 +95,14 @@ func (r *OrderRepository) CreateOrder(ctx context.Context, value order.Order) (o
 	o.CreatedAt = orderData.CreatedAt
 	o.ID = orderData.ID
 
-	initialChange := order.StatusChange{
-		Status:    o.Status,
-		ChangedAt: o.CreatedAt,
-	}
-	if _, err := tx.ExecContext(ctx, history_query, o.ID, initialChange.ChangedAt, initialChange.Status); err != nil {
-		return order.Order{}, parseError(err)
+	if _, err := tx.ExecContext(ctx, history_query, o.ID, o.CreatedAt, o.Status); err != nil {
+		return order.Order{}, fmt.Errorf("insert history for order %d: %w", o.ID, err)
 	}
 
-	o.History = []order.StatusChange{initialChange}
+	o.History = []order.StatusChange{{Status: o.Status, ChangedAt: o.CreatedAt}}
 
 	if err := tx.Commit(); err != nil {
-		return order.Order{}, parseError(err)
+		return order.Order{}, err
 	}
 
 	return o, nil
@@ -135,25 +129,28 @@ func (r *OrderRepository) GetOrderByID(ctx context.Context, id int64) (order.Ord
 
 	tx, err := r.db.BeginTxx(ctx, nil)
 	if err != nil {
-		return order.Order{}, parseError(err)
+		return order.Order{}, err
 	}
 	defer tx.Rollback()
 
 	var o order.Order
 	if err := tx.GetContext(ctx, &o, orders_query, id); err != nil {
-		return order.Order{}, parseError(err)
+		if errors.Is(err, sql.ErrNoRows) {
+			return order.Order{}, order.ErrOrderNotFound
+		}
+		return order.Order{}, fmt.Errorf("get order %d: %w", id, err)
 	}
 
 	if err := tx.SelectContext(ctx, &o.Items, items_query, o.ID); err != nil {
-		return order.Order{}, parseError(err)
+		return order.Order{}, fmt.Errorf("get items for order %d: %w", id, err)
 	}
 
 	if err := tx.SelectContext(ctx, &o.History, history_query, o.ID); err != nil {
-		return order.Order{}, parseError(err)
+		return order.Order{}, fmt.Errorf("get history for order %d: %w", id, err)
 	}
 
 	if err := tx.Commit(); err != nil {
-		return order.Order{}, parseError(err)
+		return order.Order{}, err
 	}
 
 	return o, nil
@@ -180,28 +177,28 @@ func (r *OrderRepository) ListOrders(ctx context.Context) ([]order.Order, error)
 
 	tx, err := r.db.BeginTxx(ctx, nil)
 	if err != nil {
-		return []order.Order{}, parseError(err)
+		return []order.Order{}, err
 	}
 	defer tx.Rollback()
 
 	orders := make([]order.Order, 0)
 
 	if err := tx.SelectContext(ctx, &orders, orders_query); err != nil {
-		return []order.Order{}, parseError(err)
+		return []order.Order{}, fmt.Errorf("list orders: %w", err)
 	}
 
 	for i := range orders {
 		if err := tx.SelectContext(ctx, &orders[i].Items, items_query, orders[i].ID); err != nil {
-			return []order.Order{}, parseError(err)
+			return []order.Order{}, fmt.Errorf("get item %d for order %d: %w", i, orders[i].ID, err)
 		}
 
 		if err := tx.SelectContext(ctx, &orders[i].History, history_query, orders[i].ID); err != nil {
-			return []order.Order{}, parseError(err)
+			return []order.Order{}, fmt.Errorf("get history %d for order %d: %w", i, orders[i].ID, err)
 		}
 	}
 
 	if err := tx.Commit(); err != nil {
-		return []order.Order{}, parseError(err)
+		return []order.Order{}, err
 	}
 
 	return orders, nil
@@ -221,18 +218,18 @@ func (r *OrderRepository) UpdateStatus(ctx context.Context, id int64, from, to o
 
 	tx, err := r.db.BeginTxx(ctx, nil)
 	if err != nil {
-		return order.StatusChange{}, parseError(err)
+		return order.StatusChange{}, err
 	}
 	defer tx.Rollback()
 
 	res, err := tx.ExecContext(ctx, orders_query, to, id, from)
 	if err != nil {
-		return order.StatusChange{}, parseError(err)
+		return order.StatusChange{}, fmt.Errorf("update order %d status from %s to %s: %w", id, from, to, err)
 	}
 
 	affected, err := res.RowsAffected()
 	if err != nil {
-		return order.StatusChange{}, parseError(err)
+		return order.StatusChange{}, err
 	}
 
 	if affected == 0 {
@@ -241,11 +238,11 @@ func (r *OrderRepository) UpdateStatus(ctx context.Context, id int64, from, to o
 	var s order.StatusChange
 
 	if err := tx.GetContext(ctx, &s, history_query, id, to); err != nil {
-		return order.StatusChange{}, parseError(err)
+		return order.StatusChange{}, fmt.Errorf("insert history for order %d: %w", id, err)
 	}
 
 	if err := tx.Commit(); err != nil {
-		return order.StatusChange{}, parseError(err)
+		return order.StatusChange{}, err
 	}
 
 	return s, nil
