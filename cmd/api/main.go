@@ -13,6 +13,8 @@ import (
 
 	"example.com/order-service/internal/config"
 	"example.com/order-service/internal/handler"
+	"example.com/order-service/internal/order"
+	"example.com/order-service/internal/pool"
 	"example.com/order-service/internal/postgres"
 	"example.com/order-service/internal/service"
 )
@@ -33,6 +35,23 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
+	handle := func(ctx context.Context, o order.Order) (string, error) {
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(cfg.Worker.WorkerTaskDelay):
+			return fmt.Sprintf("receipt-%d", o.ID), nil
+		}
+	}
+	p, err := pool.NewPool(cfg.Worker, handle, logger)
+	if err != nil {
+		logger.Error("failed to create pool", slog.String("error", err.Error()))
+		os.Exit(1)
+	}
+
+	poolCtx, poolCancel := context.WithCancel(context.Background())
+	defer poolCancel()
+
 	repository, err := postgres.NewOrderRepository(ctx, cfg.DB)
 	if err != nil {
 		logger.Error("create repository error", slog.String("error", err.Error()))
@@ -40,8 +59,10 @@ func main() {
 	}
 	defer repository.Close()
 
-	orderService := service.NewOrderService(repository)
+	orderService := service.NewOrderService(repository, p)
 	router := handler.NewRouter(orderService, logger)
+
+	p.Start(poolCtx)
 
 	server := &http.Server{
 		Addr:    cfg.HTTPAddr,
@@ -50,12 +71,13 @@ func main() {
 
 	logger.Info("starting HTTP server", slog.String("address", server.Addr))
 
-	if err := runServer(ctx, cfg.ShutdownTimeout, server); err != nil {
+	if err := runServer(ctx, poolCancel, cfg.ShutdownTimeout, server, p); err != nil {
+		poolCancel()
 		logger.Error("HTTP server stopped", slog.String("error", err.Error()))
 	}
 }
 
-func runServer(ctx context.Context, timeout time.Duration, server *http.Server) error {
+func runServer(ctx context.Context, poolCancel context.CancelFunc, timeout time.Duration, server *http.Server, p *pool.Pool) error {
 	done := make(chan error, 1)
 
 	go func() {
@@ -76,7 +98,13 @@ func runServer(ctx context.Context, timeout time.Duration, server *http.Server) 
 
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		_ = server.Close()
+		poolCancel()
 		return fmt.Errorf("shutdown server: %w", err)
+	}
+
+	poolCancel()
+	if err := p.Wait(shutdownCtx); err != nil {
+		return fmt.Errorf("stopping pool: %w", err)
 	}
 
 	if err := <-done; !errors.Is(err, http.ErrServerClosed) {

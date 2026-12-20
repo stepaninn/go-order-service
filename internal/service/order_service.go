@@ -7,14 +7,16 @@ import (
 	"strings"
 
 	"example.com/order-service/internal/order"
+	"example.com/order-service/internal/pool"
 )
 
 type OrderService struct {
 	repository order.Repository
+	pool       *pool.Pool
 }
 
-func NewOrderService(repository order.Repository) *OrderService {
-	return &OrderService{repository: repository}
+func NewOrderService(repository order.Repository, pool *pool.Pool) *OrderService {
+	return &OrderService{repository: repository, pool: pool}
 }
 
 func validateItem(item order.Item) error {
@@ -48,11 +50,16 @@ func (s *OrderService) CreateOrder(ctx context.Context, input order.CreateOrderI
 		total += int64(it.Quantity) * it.Price
 	}
 
-	return s.repository.CreateOrder(ctx, order.Order{
+	created, err := s.repository.CreateOrder(ctx, order.Order{
 		Items:      input.Items,
 		TotalPrice: total,
 		Status:     order.StatusNew,
 	})
+	if err := s.pool.Submit(ctx, created); err != nil {
+		return order.Order{}, fmt.Errorf("submitting order: %w", err)
+	}
+
+	return created, err
 }
 
 func (s *OrderService) GetOrderByID(ctx context.Context, id int64) (order.Order, error) {
