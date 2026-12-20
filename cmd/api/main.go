@@ -31,6 +31,7 @@ func main() {
 	repository, err := postgres.NewOrderRepository(ctx, dsn)
 	if err != nil {
 		logger.Error("create repository error", slog.String("error", err.Error()))
+		os.Exit(1)
 	}
 	defer repository.Close()
 
