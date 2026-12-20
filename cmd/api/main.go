@@ -59,7 +59,7 @@ func main() {
 	}
 	defer repository.Close()
 
-	orderService := service.NewOrderService(repository, p)
+	orderService := service.NewOrderService(repository, logger, p)
 	router := handler.NewRouter(orderService, logger)
 
 	p.Start(poolCtx)

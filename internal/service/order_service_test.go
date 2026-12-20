@@ -3,6 +3,7 @@ package service_test
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"math"
 	"testing"
 	"time"
@@ -21,6 +22,12 @@ type testRepository struct {
 	storedOrder order.Order
 	getErr      error
 	updateErr   error
+}
+
+type testPool struct{}
+
+func (p *testPool) Submit(ctx context.Context, o order.Order) error {
+	return nil
 }
 
 func (r *testRepository) GetOrderByID(ctx context.Context, id int64) (order.Order, error) {
@@ -92,7 +99,7 @@ func TestListOrders(t *testing.T) {
 			svc := service.NewOrderService(&testRepository{
 				orders:  tt.orders,
 				listErr: tt.wantErr,
-			})
+			}, slog.Default(), &testPool{})
 
 			orders, err := svc.ListOrders(ctx)
 
@@ -298,7 +305,7 @@ func TestCreateOrder(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
-			svc := service.NewOrderService(&testRepository{})
+			svc := service.NewOrderService(&testRepository{}, slog.Default(), &testPool{})
 
 			o, err := svc.CreateOrder(ctx, tt.input)
 
@@ -471,7 +478,7 @@ func TestUpdateStatus(t *testing.T) {
 				getErr:    tt.getErr,
 				updateErr: tt.updateErr,
 			}
-			svc := service.NewOrderService(repo)
+			svc := service.NewOrderService(repo, slog.Default(), &testPool{})
 
 			o, err := svc.UpdateStatus(ctx, 1, tt.to)
 
@@ -515,7 +522,7 @@ func TestGetOrderByID(t *testing.T) {
 			svc := service.NewOrderService(&testRepository{
 				storedOrder: tt.value,
 				getErr:      tt.wantErr,
-			})
+			}, slog.Default(), &testPool{})
 
 			o, err := svc.GetOrderByID(ctx, 1)
 

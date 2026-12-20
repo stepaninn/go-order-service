@@ -3,20 +3,29 @@ package service
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"math"
 	"strings"
 
 	"example.com/order-service/internal/order"
-	"example.com/order-service/internal/pool"
 )
 
-type OrderService struct {
-	repository order.Repository
-	pool       *pool.Pool
+type OrderSubmitter interface {
+	Submit(ctx context.Context, o order.Order) error
 }
 
-func NewOrderService(repository order.Repository, pool *pool.Pool) *OrderService {
-	return &OrderService{repository: repository, pool: pool}
+type OrderService struct {
+	repository     order.Repository
+	logger         *slog.Logger
+	orderSubmitter OrderSubmitter
+}
+
+func NewOrderService(repository order.Repository, logger *slog.Logger, orderSubmitter OrderSubmitter) *OrderService {
+	return &OrderService{
+		repository:     repository,
+		logger:         logger,
+		orderSubmitter: orderSubmitter,
+	}
 }
 
 func validateItem(item order.Item) error {
@@ -55,8 +64,14 @@ func (s *OrderService) CreateOrder(ctx context.Context, input order.CreateOrderI
 		TotalPrice: total,
 		Status:     order.StatusNew,
 	})
-	if err := s.pool.Submit(ctx, created); err != nil {
-		return order.Order{}, fmt.Errorf("submitting order: %w", err)
+	if err != nil {
+		return order.Order{}, err
+	}
+	if err := s.orderSubmitter.Submit(ctx, created); err != nil {
+		s.logger.Error("failed to create receipt",
+			"order_id", created.ID,
+			"error", err,
+		)
 	}
 
 	return created, err
