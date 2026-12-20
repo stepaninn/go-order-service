@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"example.com/order-service/internal/config"
 	"example.com/order-service/internal/order"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -14,21 +15,21 @@ import (
 )
 
 type OrderRepository struct {
-	db *sqlx.DB
+	db           *sqlx.DB
+	queryTimeout time.Duration
 }
 
-func NewOrderRepository(ctx context.Context, dsn string) (*OrderRepository, error) {
-	db, err := sqlx.Open("pgx", dsn)
+func NewOrderRepository(ctx context.Context, cfg config.DBConfig) (*OrderRepository, error) {
+	db, err := sqlx.Open("pgx", cfg.DatabaseURL)
 	if err != nil {
 		return nil, err
 	}
 
-	// TODO: подумать какие тут числа ставить
-	db.SetMaxOpenConns(10)
-	db.SetMaxIdleConns(5)
-	db.SetConnMaxLifetime(30 * time.Minute)
+	db.SetMaxOpenConns(cfg.DBMaxConns)
+	db.SetMaxIdleConns(cfg.DBMaxIdleConns)
+	db.SetConnMaxLifetime(cfg.DBConnLifetime)
 
-	pingCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	pingCtx, cancel := context.WithTimeout(ctx, cfg.DBPingTimeout)
 	defer cancel()
 
 	if err := db.PingContext(pingCtx); err != nil {
@@ -36,7 +37,7 @@ func NewOrderRepository(ctx context.Context, dsn string) (*OrderRepository, erro
 		return nil, err
 	}
 
-	return &OrderRepository{db}, nil
+	return &OrderRepository{db, cfg.DBQueryTimeout}, nil
 }
 
 func cloneOrder(o order.Order) order.Order {
@@ -73,7 +74,10 @@ func (r *OrderRepository) CreateOrder(ctx context.Context, value order.Order) (o
 		VALUES ($1, $2, $3)
 	`
 
-	tx, err := r.db.BeginTxx(ctx, nil)
+	queryCtx, cancel := context.WithTimeout(ctx, r.queryTimeout)
+	defer cancel()
+
+	tx, err := r.db.BeginTxx(queryCtx, nil)
 	if err != nil {
 		return order.Order{}, err
 	}
@@ -84,13 +88,13 @@ func (r *OrderRepository) CreateOrder(ctx context.Context, value order.Order) (o
 		CreatedAt time.Time `db:"created_at"`
 	}{}
 
-	if err := tx.GetContext(ctx, &orderData, orders_query, value.TotalPrice, value.Status); err != nil {
+	if err := tx.GetContext(queryCtx, &orderData, orders_query, value.TotalPrice, value.Status); err != nil {
 
 		return order.Order{}, fmt.Errorf("create order: %w", err)
 	}
 
 	for i, item := range value.Items {
-		if _, err := tx.ExecContext(ctx, items_query, orderData.ID, item.Name, item.Quantity, item.Price); err != nil {
+		if _, err := tx.ExecContext(queryCtx, items_query, orderData.ID, item.Name, item.Quantity, item.Price); err != nil {
 			return order.Order{}, fmt.Errorf("insert item %d for order %d: %w", i, orderData.ID, err)
 		}
 	}
@@ -99,7 +103,7 @@ func (r *OrderRepository) CreateOrder(ctx context.Context, value order.Order) (o
 	o.CreatedAt = orderData.CreatedAt
 	o.ID = orderData.ID
 
-	if _, err := tx.ExecContext(ctx, history_query, o.ID, o.CreatedAt, o.Status); err != nil {
+	if _, err := tx.ExecContext(queryCtx, history_query, o.ID, o.CreatedAt, o.Status); err != nil {
 		return order.Order{}, fmt.Errorf("insert history for order %d: %w", o.ID, err)
 	}
 
@@ -131,25 +135,28 @@ func (r *OrderRepository) GetOrderByID(ctx context.Context, id int64) (order.Ord
 		ORDER BY changed_at, id
 	`
 
-	tx, err := r.db.BeginTxx(ctx, nil)
+	queryCtx, cancel := context.WithTimeout(ctx, r.queryTimeout)
+	defer cancel()
+
+	tx, err := r.db.BeginTxx(queryCtx, nil)
 	if err != nil {
 		return order.Order{}, err
 	}
 	defer tx.Rollback()
 
 	var o order.Order
-	if err := tx.GetContext(ctx, &o, orders_query, id); err != nil {
+	if err := tx.GetContext(queryCtx, &o, orders_query, id); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return order.Order{}, order.ErrOrderNotFound
 		}
 		return order.Order{}, fmt.Errorf("get order %d: %w", id, err)
 	}
 
-	if err := tx.SelectContext(ctx, &o.Items, items_query, o.ID); err != nil {
+	if err := tx.SelectContext(queryCtx, &o.Items, items_query, o.ID); err != nil {
 		return order.Order{}, fmt.Errorf("get items for order %d: %w", id, err)
 	}
 
-	if err := tx.SelectContext(ctx, &o.History, history_query, o.ID); err != nil {
+	if err := tx.SelectContext(queryCtx, &o.History, history_query, o.ID); err != nil {
 		return order.Order{}, fmt.Errorf("get history for order %d: %w", id, err)
 	}
 
@@ -179,7 +186,10 @@ func (r *OrderRepository) ListOrders(ctx context.Context) ([]order.Order, error)
 		ORDER BY changed_at, id;
 	`
 
-	tx, err := r.db.BeginTxx(ctx, nil)
+	queryCtx, cancel := context.WithTimeout(ctx, r.queryTimeout)
+	defer cancel()
+
+	tx, err := r.db.BeginTxx(queryCtx, nil)
 	if err != nil {
 		return []order.Order{}, err
 	}
@@ -187,16 +197,16 @@ func (r *OrderRepository) ListOrders(ctx context.Context) ([]order.Order, error)
 
 	orders := make([]order.Order, 0)
 
-	if err := tx.SelectContext(ctx, &orders, orders_query); err != nil {
+	if err := tx.SelectContext(queryCtx, &orders, orders_query); err != nil {
 		return []order.Order{}, fmt.Errorf("list orders: %w", err)
 	}
 
 	for i := range orders {
-		if err := tx.SelectContext(ctx, &orders[i].Items, items_query, orders[i].ID); err != nil {
+		if err := tx.SelectContext(queryCtx, &orders[i].Items, items_query, orders[i].ID); err != nil {
 			return []order.Order{}, fmt.Errorf("get item %d for order %d: %w", i, orders[i].ID, err)
 		}
 
-		if err := tx.SelectContext(ctx, &orders[i].History, history_query, orders[i].ID); err != nil {
+		if err := tx.SelectContext(queryCtx, &orders[i].History, history_query, orders[i].ID); err != nil {
 			return []order.Order{}, fmt.Errorf("get history %d for order %d: %w", i, orders[i].ID, err)
 		}
 	}
@@ -220,13 +230,16 @@ func (r *OrderRepository) UpdateStatus(ctx context.Context, id int64, from, to o
 		RETURNING status, changed_at
 	`
 
-	tx, err := r.db.BeginTxx(ctx, nil)
+	queryCtx, cancel := context.WithTimeout(ctx, r.queryTimeout)
+	defer cancel()
+
+	tx, err := r.db.BeginTxx(queryCtx, nil)
 	if err != nil {
 		return order.StatusChange{}, err
 	}
 	defer tx.Rollback()
 
-	res, err := tx.ExecContext(ctx, orders_query, to, id, from)
+	res, err := tx.ExecContext(queryCtx, orders_query, to, id, from)
 	if err != nil {
 		return order.StatusChange{}, fmt.Errorf("update order %d status from %s to %s: %w", id, from, to, err)
 	}
@@ -241,7 +254,7 @@ func (r *OrderRepository) UpdateStatus(ctx context.Context, id int64, from, to o
 	}
 	var s order.StatusChange
 
-	if err := tx.GetContext(ctx, &s, history_query, id, to); err != nil {
+	if err := tx.GetContext(queryCtx, &s, history_query, id, to); err != nil {
 		return order.StatusChange{}, fmt.Errorf("insert history for order %d: %w", id, err)
 	}
 
