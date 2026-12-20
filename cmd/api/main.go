@@ -2,9 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"example.com/order-service/internal/handler"
@@ -41,10 +45,47 @@ func main() {
 		Handler: router,
 	}
 
-	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	stop, cancelStop := signal.NotifyContext(
+		context.Background(), syscall.SIGINT, syscall.SIGTERM,
+	)
+	defer cancelStop()
+
+	logger.Info("starting HTTP server", slog.String("address", address))
+
+	if err := runServer(stop, server); err != nil {
 		logger.Error("HTTP server stopped", slog.String("error", err.Error()))
-		os.Exit(1)
 	}
+}
+
+func runServer(ctx context.Context, server *http.Server) error {
+	done := make(chan error, 1)
+
+	go func() {
+		done <- server.ListenAndServe()
+	}()
+
+	select {
+	case err := <-done:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		_ = server.Close()
+		return fmt.Errorf("shutdown server: %w", err)
+	}
+
+	if err := <-done; !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+
+	return nil
 }
 
 func envOrDefault(key, fallback string) string {
