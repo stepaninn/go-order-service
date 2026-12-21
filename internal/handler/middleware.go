@@ -37,7 +37,7 @@ func (h *Handler) requestLoggingMiddleware(next http.Handler) http.Handler {
 
 		defer func() {
 			status := rec.status
-			if status == 0 && completed {
+			if status == 0 && completed && r.Context().Err() == nil {
 				status = http.StatusOK
 			}
 
@@ -50,7 +50,7 @@ func (h *Handler) requestLoggingMiddleware(next http.Handler) http.Handler {
 				"request_id", RequestID(r.Context()), "method", r.Method,
 				"path", r.URL.Path, "status", status,
 				"duration", time.Since(start).String(),
-				"aborted", !completed)
+				"aborted", !completed || r.Context().Err() != nil)
 		}()
 
 		next.ServeHTTP(rec, r)
