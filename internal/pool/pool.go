@@ -93,6 +93,11 @@ func (p *Pool) Start(ctx context.Context) {
 					}
 
 					msg, err := p.handle(ctx, o)
+
+					if errors.Is(err, context.Canceled) && ctx.Err() != nil {
+						return
+					}
+
 					if err != nil {
 						p.logger.Error("creating receipt failure",
 							"worker_id", id+1,

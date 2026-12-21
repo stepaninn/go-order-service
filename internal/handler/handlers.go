@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -39,6 +40,9 @@ func (h *Handler) createOrder(w http.ResponseWriter, r *http.Request) {
 	}
 
 	o, err := h.service.CreateOrder(r.Context(), input)
+	if err != nil && h.handleContextError(w, r) {
+		return
+	}
 	if errors.Is(err, order.ErrInvalidOrder) {
 		h.writeJSON(w, r, http.StatusBadRequest, errorResponse{
 			Error: "invalid order",
@@ -81,6 +85,9 @@ func (h *Handler) getOrderByID(w http.ResponseWriter, r *http.Request) {
 	}
 
 	o, err := h.service.GetOrderByID(r.Context(), int64(id))
+	if err != nil && h.handleContextError(w, r) {
+		return
+	}
 	if errors.Is(err, order.ErrOrderNotFound) {
 		h.writeJSON(w, r, http.StatusNotFound, errorResponse{
 			Error: "order not found",
@@ -111,6 +118,9 @@ func (h *Handler) getOrderByID(w http.ResponseWriter, r *http.Request) {
 // @Router /api/v1/orders [get]
 func (h *Handler) listOrders(w http.ResponseWriter, r *http.Request) {
 	orders, err := h.service.ListOrders(r.Context())
+	if err != nil && h.handleContextError(w, r) {
+		return
+	}
 	if err != nil {
 		h.logger.ErrorContext(r.Context(), "list orders failed", "error", err, "request_id", RequestID(r.Context()))
 
@@ -158,6 +168,9 @@ func (h *Handler) updateStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	o, err := h.service.UpdateStatus(r.Context(), int64(id), input.Status)
+	if err != nil && h.handleContextError(w, r) {
+		return
+	}
 	if errors.Is(err, order.ErrOrderNotFound) {
 		h.writeJSON(w, r, http.StatusNotFound, errorResponse{
 			Error: "order not found",
@@ -216,6 +229,9 @@ func (h *Handler) getOrderHistory(w http.ResponseWriter, r *http.Request) {
 	}
 
 	history, err := h.service.History(r.Context(), int64(id))
+	if err != nil && h.handleContextError(w, r) {
+		return
+	}
 	if errors.Is(err, order.ErrOrderNotFound) {
 		h.writeJSON(w, r, http.StatusNotFound, errorResponse{
 			Error: "order not found",
@@ -235,4 +251,22 @@ func (h *Handler) getOrderHistory(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.writeJSON(w, r, http.StatusOK, history)
+}
+
+func (h *Handler) handleContextError(w http.ResponseWriter, r *http.Request) bool {
+	switch {
+	case errors.Is(r.Context().Err(), context.DeadlineExceeded):
+		h.logger.Warn("operation timeout", "request_id", RequestID(r.Context()))
+
+		h.writeJSON(w, r, http.StatusServiceUnavailable, errorResponse{
+			Error: "service unavailable",
+			Code:  "OPERATION_TIMEOUT",
+		})
+
+		return true
+	case errors.Is(r.Context().Err(), context.Canceled):
+		h.logger.Warn("request cancelled", "request_id", RequestID(r.Context()))
+		return true
+	}
+	return false
 }
