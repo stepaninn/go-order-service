@@ -19,15 +19,20 @@ type testRepository struct {
 	order.Repository
 	orders      []order.Order
 	listErr     error
+	createErr   error
 	storedOrder order.Order
 	getErr      error
 	updateErr   error
 }
 
-type testPool struct{}
+type testPool struct {
+	submitted []order.Order
+	err       error
+}
 
 func (p *testPool) Submit(ctx context.Context, o order.Order) error {
-	return nil
+	p.submitted = append(p.submitted, o)
+	return p.err
 }
 
 func (r *testRepository) GetOrderByID(ctx context.Context, id int64) (order.Order, error) {
@@ -50,6 +55,10 @@ func (r *testRepository) UpdateStatus(ctx context.Context, id int64, from, to or
 
 func (r *testRepository) CreateOrder(ctx context.Context, value order.Order) (order.Order, error) {
 	now := time.Now().UTC()
+	if r.createErr != nil {
+		return order.Order{}, r.createErr
+	}
+	value.ID = 42
 	value.CreatedAt = now
 	value.History = []order.StatusChange{{Status: "new", ChangedAt: now}}
 	return value, nil
@@ -115,10 +124,12 @@ func TestListOrders(t *testing.T) {
 }
 
 func TestCreateOrder(t *testing.T) {
+	commitErr := errors.New("commit failed")
 	tests := []struct {
 		name       string
 		input      order.CreateOrderInput
 		totalPrice int64
+		createErr  error
 		wantErr    error
 	}{
 		{
@@ -174,6 +185,12 @@ func TestCreateOrder(t *testing.T) {
 			},
 			totalPrice: 4522*73 + 3963*46,
 			wantErr:    nil,
+		},
+		{
+			name:      "commit failed",
+			input:     order.CreateOrderInput{Items: []order.Item{{Name: "keyboard", Quantity: 2, Price: 500}}},
+			createErr: commitErr,
+			wantErr:   commitErr,
 		},
 		{
 			name: "total at int64 limit",
@@ -305,16 +322,19 @@ func TestCreateOrder(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
-			svc := service.NewOrderService(&testRepository{}, slog.Default(), &testPool{})
+			pool := &testPool{}
+			svc := service.NewOrderService(&testRepository{createErr: tt.createErr}, slog.Default(), pool)
 
 			o, err := svc.CreateOrder(ctx, tt.input)
 
 			if tt.wantErr != nil {
+				assert.Empty(t, pool.submitted)
 				assert.ErrorIs(t, err, tt.wantErr)
 				return
 			}
 
 			require.NoError(t, err)
+			assert.Equal(t, []order.Order{o}, pool.submitted)
 			assert.Equal(t, tt.input.Items, o.Items)
 			assert.Equal(t, order.StatusNew, o.Status)
 			assert.Equal(t, tt.totalPrice, o.TotalPrice)
@@ -535,4 +555,15 @@ func TestGetOrderByID(t *testing.T) {
 			assert.Equal(t, tt.value, o)
 		})
 	}
+}
+
+func TestSubmitFailureKeepsCreatedOrder(t *testing.T) {
+	pool := &testPool{err: context.DeadlineExceeded}
+	svc := service.NewOrderService(&testRepository{}, slog.Default(), pool)
+	created, err := svc.CreateOrder(context.Background(), order.CreateOrderInput{
+		Items: []order.Item{{Name: "keyboard", Quantity: 2, Price: 500}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(42), created.ID)
+	require.Equal(t, []order.Order{created}, pool.submitted)
 }
