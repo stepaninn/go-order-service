@@ -71,45 +71,50 @@ func main() {
 
 	logger.Info("starting HTTP server", slog.String("address", server.Addr))
 
-	if err := runServer(ctx, poolCancel, cfg.ShutdownTimeout, server, p); err != nil {
-		poolCancel()
+	if err := runServer(ctx, p, poolCancel, logger, cfg.ShutdownTimeout, server); err != nil {
 		logger.Error("HTTP server stopped", slog.String("error", err.Error()))
 	}
 }
 
-func runServer(ctx context.Context, poolCancel context.CancelFunc, timeout time.Duration, server *http.Server, p *pool.Pool) error {
+func runServer(ctx context.Context, p *pool.Pool, poolCancel context.CancelFunc, logger *slog.Logger, timeout time.Duration, server *http.Server) error {
 	done := make(chan error, 1)
 
 	go func() {
 		done <- server.ListenAndServe()
 	}()
 
+	var serverErr error
+
 	select {
-	case err := <-done:
-		if errors.Is(err, http.ErrServerClosed) {
-			return nil
-		}
-		return err
+	case serverErr = <-done:
 	case <-ctx.Done():
 	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	if err := server.Shutdown(shutdownCtx); err != nil {
+	logger.Info("graceful shutdown started")
+
+	shutdownErr := server.Shutdown(shutdownCtx)
+	if shutdownErr != nil {
 		_ = server.Close()
-		poolCancel()
-		return fmt.Errorf("shutdown server: %w", err)
 	}
 
 	poolCancel()
-	if err := p.Wait(shutdownCtx); err != nil {
-		return fmt.Errorf("stopping pool: %w", err)
+	poolErr := p.Wait(shutdownCtx)
+
+	if serverErr == nil {
+		serverErr = <-done
+	}
+	if errors.Is(serverErr, http.ErrServerClosed) {
+		serverErr = nil
 	}
 
-	if err := <-done; !errors.Is(err, http.ErrServerClosed) {
+	if err := errors.Join(serverErr, shutdownErr, poolErr); err != nil {
 		return err
 	}
+
+	logger.Info("graceful shutdown completed")
 
 	return nil
 }
