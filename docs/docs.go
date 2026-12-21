@@ -40,6 +40,12 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/handler.errorResponse"
                         }
+                    },
+                    "503": {
+                        "description": "Server temporarily unavailable (OPERATION_TIMEOUT)",
+                        "schema": {
+                            "$ref": "#/definitions/handler.errorResponse"
+                        }
                     }
                 }
             },
@@ -81,6 +87,12 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal server error (INTERNAL_ERROR)",
+                        "schema": {
+                            "$ref": "#/definitions/handler.errorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Server temporarily unavailable (OPERATION_TIMEOUT)",
                         "schema": {
                             "$ref": "#/definitions/handler.errorResponse"
                         }
@@ -132,6 +144,12 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/handler.errorResponse"
                         }
+                    },
+                    "503": {
+                        "description": "Server temporarily unavailable (OPERATION_TIMEOUT)",
+                        "schema": {
+                            "$ref": "#/definitions/handler.errorResponse"
+                        }
                     }
                 }
             }
@@ -180,6 +198,12 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal server error (INTERNAL_ERROR)",
+                        "schema": {
+                            "$ref": "#/definitions/handler.errorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Server temporarily unavailable (OPERATION_TIMEOUT)",
                         "schema": {
                             "$ref": "#/definitions/handler.errorResponse"
                         }
@@ -246,6 +270,12 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal server error (INTERNAL_ERROR)",
+                        "schema": {
+                            "$ref": "#/definitions/handler.errorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Server temporarily unavailable (OPERATION_TIMEOUT)",
                         "schema": {
                             "$ref": "#/definitions/handler.errorResponse"
                         }

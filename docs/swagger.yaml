@@ -85,6 +85,10 @@ paths:
           description: Internal server error (INTERNAL_ERROR)
           schema:
             $ref: '#/definitions/handler.errorResponse'
+        "503":
+          description: Server temporarily unavailable (OPERATION_TIMEOUT)
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
       summary: List orders
       tags:
       - orders
@@ -112,6 +116,10 @@ paths:
             $ref: '#/definitions/handler.errorResponse'
         "500":
           description: Internal server error (INTERNAL_ERROR)
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+        "503":
+          description: Server temporarily unavailable (OPERATION_TIMEOUT)
           schema:
             $ref: '#/definitions/handler.errorResponse'
       summary: Create order
@@ -146,6 +154,10 @@ paths:
           description: Internal server error (INTERNAL_ERROR)
           schema:
             $ref: '#/definitions/handler.errorResponse'
+        "503":
+          description: Server temporarily unavailable (OPERATION_TIMEOUT)
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
       summary: Get order by ID
       tags:
       - orders
@@ -178,6 +190,10 @@ paths:
             $ref: '#/definitions/handler.errorResponse'
         "500":
           description: Internal server error (INTERNAL_ERROR)
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+        "503":
+          description: Server temporarily unavailable (OPERATION_TIMEOUT)
           schema:
             $ref: '#/definitions/handler.errorResponse'
       summary: Get order history
@@ -223,6 +239,10 @@ paths:
             $ref: '#/definitions/handler.errorResponse'
         "500":
           description: Internal server error (INTERNAL_ERROR)
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
+        "503":
+          description: Server temporarily unavailable (OPERATION_TIMEOUT)
           schema:
             $ref: '#/definitions/handler.errorResponse'
       summary: Update order status

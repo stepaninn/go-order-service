@@ -27,6 +27,7 @@ func (h *Handler) health(w http.ResponseWriter, r *http.Request) {
 // @Success 201 {object} order.Order "Order created"
 // @Failure 400 {object} errorResponse "Invalid JSON (INVALID_JSON) or invalid order (INVALID_ORDER)"
 // @Failure 500 {object} errorResponse "Internal server error (INTERNAL_ERROR)"
+// @Failure 503 {object} errorResponse "Server temporarily unavailable (OPERATION_TIMEOUT)"
 // @Router /api/v1/orders [post]
 func (h *Handler) createOrder(w http.ResponseWriter, r *http.Request) {
 	var input order.CreateOrderInput
@@ -73,6 +74,7 @@ func (h *Handler) createOrder(w http.ResponseWriter, r *http.Request) {
 // @Failure 400 {object} errorResponse "Invalid order ID (INVALID_ID)"
 // @Failure 404 {object} errorResponse "Order not found (ORDER_NOT_FOUND)"
 // @Failure 500 {object} errorResponse "Internal server error (INTERNAL_ERROR)"
+// @Failure 503 {object} errorResponse "Server temporarily unavailable (OPERATION_TIMEOUT)"
 // @Router /api/v1/orders/{id} [get]
 func (h *Handler) getOrderByID(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.Atoi(r.PathValue("id"))
@@ -115,6 +117,7 @@ func (h *Handler) getOrderByID(w http.ResponseWriter, r *http.Request) {
 // @Produce json
 // @Success 200 {array} order.Order "Orders"
 // @Failure 500 {object} errorResponse "Internal server error (INTERNAL_ERROR)"
+// @Failure 503 {object} errorResponse "Server temporarily unavailable (OPERATION_TIMEOUT)"
 // @Router /api/v1/orders [get]
 func (h *Handler) listOrders(w http.ResponseWriter, r *http.Request) {
 	orders, err := h.service.ListOrders(r.Context())
@@ -146,6 +149,7 @@ func (h *Handler) listOrders(w http.ResponseWriter, r *http.Request) {
 // @Failure 404 {object} errorResponse "Order not found (ORDER_NOT_FOUND)"
 // @Failure 409 {object} errorResponse "Status transition is not allowed (INVALID_STATUS_TRANSITION)"
 // @Failure 500 {object} errorResponse "Internal server error (INTERNAL_ERROR)"
+// @Failure 503 {object} errorResponse "Server temporarily unavailable (OPERATION_TIMEOUT)"
 // @Router /api/v1/orders/{id}/status [patch]
 func (h *Handler) updateStatus(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.Atoi(r.PathValue("id"))
@@ -217,6 +221,7 @@ func (h *Handler) updateStatus(w http.ResponseWriter, r *http.Request) {
 // @Failure 400 {object} errorResponse "Invalid order ID (INVALID_ID)"
 // @Failure 404 {object} errorResponse "Order not found (ORDER_NOT_FOUND)"
 // @Failure 500 {object} errorResponse "Internal server error (INTERNAL_ERROR)"
+// @Failure 503 {object} errorResponse "Server temporarily unavailable (OPERATION_TIMEOUT)"
 // @Router /api/v1/orders/{id}/history [get]
 func (h *Handler) getOrderHistory(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.Atoi(r.PathValue("id"))
