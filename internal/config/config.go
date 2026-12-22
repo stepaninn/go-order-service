@@ -12,6 +12,7 @@ import (
 
 type Config struct {
 	HTTPAddr        string `env:"HTTP_ADDR" envDefault:":8080"`
+	GRPCAddr        string `env:"GRPC_ADDR" envDefault:":9090"`
 	DB              DBConfig
 	Worker          WorkerConfig
 	ShutdownTimeout time.Duration `env:"SHUTDOWN_TIMEOUT" envDefault:"10s"`
