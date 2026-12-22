@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -17,6 +19,10 @@ import (
 	"example.com/order-service/internal/pool"
 	"example.com/order-service/internal/postgres"
 	"example.com/order-service/internal/service"
+
+	ordersv1 "example.com/order-service/gen/orders/v1"
+	"example.com/order-service/internal/grpcapi"
+	"google.golang.org/grpc"
 )
 
 // @title Orders API
@@ -68,24 +74,48 @@ func main() {
 		Handler: router,
 	}
 
-	logger.Info("starting HTTP server", slog.String("address", server.Addr))
+	grpcListener, err := net.Listen("tcp", cfg.GRPCAddr)
+	if err != nil {
+		logger.Error("failed to listen gRPC", "error", err)
+		os.Exit(1)
+	}
 
-	if err := runServer(ctx, p, poolCancel, logger, cfg.ShutdownTimeout, server); err != nil {
-		logger.Error("HTTP server stopped", slog.String("error", err.Error()))
+	grpcServer := grpc.NewServer()
+
+	ordersv1.RegisterOrderServiceServer(grpcServer, grpcapi.NewServer(orderService))
+
+	logger.Info("starting servers", "http", server.Addr, "grpc", grpcListener.Addr().String())
+
+	if err := runServer(ctx, p, poolCancel, logger, cfg.ShutdownTimeout, server, grpcServer, grpcListener); err != nil {
+		logger.Error("server shutdown failed", slog.String("error", err.Error()))
 	}
 }
 
-func runServer(ctx context.Context, p *pool.Pool, poolCancel context.CancelFunc, logger *slog.Logger, timeout time.Duration, server *http.Server) error {
-	done := make(chan error, 1)
+type serverResult struct {
+	name string
+	err  error
+}
+
+func runServer(ctx context.Context,
+	p *pool.Pool, poolCancel context.CancelFunc,
+	logger *slog.Logger, timeout time.Duration,
+	server *http.Server,
+	grpcServer *grpc.Server, grpcListener net.Listener,
+) error {
+	done := make(chan serverResult, 2)
 
 	go func() {
-		done <- server.ListenAndServe()
+		done <- serverResult{"HTTP", server.ListenAndServe()}
 	}()
 
-	var serverErr error
+	go func() {
+		done <- serverResult{"gRPC", grpcServer.Serve(grpcListener)}
+	}()
 
+	results := make([]serverResult, 0, 2)
 	select {
-	case serverErr = <-done:
+	case res := <-done:
+		results = append(results, res)
 	case <-ctx.Done():
 	}
 
@@ -94,13 +124,17 @@ func runServer(ctx context.Context, p *pool.Pool, poolCancel context.CancelFunc,
 
 	logger.Info("graceful shutdown started")
 
-	shutdownErr := shutdown(shutdownCtx, server, p, poolCancel, logger)
+	shutdownErr := shutdown(shutdownCtx, server, p, poolCancel, logger, grpcServer)
 
-	if serverErr == nil {
-		serverErr = <-done
+	for len(results) < 2 {
+		results = append(results, <-done)
 	}
-	if errors.Is(serverErr, http.ErrServerClosed) {
-		serverErr = nil
+	var serverErr error
+	for _, res := range results {
+		if res.err == nil || errors.Is(res.err, http.ErrServerClosed) || errors.Is(res.err, grpc.ErrServerStopped) {
+			continue
+		}
+		serverErr = errors.Join(serverErr, fmt.Errorf("%s serve: %w", res.name, res.err))
 	}
 
 	if err := errors.Join(serverErr, shutdownErr); err != nil {
@@ -112,11 +146,25 @@ func runServer(ctx context.Context, p *pool.Pool, poolCancel context.CancelFunc,
 	return nil
 }
 
-func shutdown(ctx context.Context, server *http.Server, p *pool.Pool, poolCancel context.CancelFunc, logger *slog.Logger) error {
-	shutdownErr := server.Shutdown(ctx)
-	if shutdownErr != nil {
-		shutdownErr = errors.Join(shutdownErr, server.Close())
-	}
+func shutdown(ctx context.Context, server *http.Server, p *pool.Pool, poolCancel context.CancelFunc, logger *slog.Logger, grpcServer *grpc.Server) error {
+	var shutdownWG sync.WaitGroup
+	shutdownWG.Add(2)
+
+	var httpErr, grpcErr error
+	go func() {
+		defer shutdownWG.Done()
+		httpErr = server.Shutdown(ctx)
+		if httpErr != nil {
+			httpErr = errors.Join(httpErr, server.Close())
+		}
+	}()
+
+	go func() {
+		defer shutdownWG.Done()
+		grpcErr = stopGRPC(ctx, grpcServer)
+	}()
+
+	shutdownWG.Wait()
 
 	poolErr := p.Shutdown(ctx)
 	if poolErr != nil {
@@ -124,5 +172,23 @@ func shutdown(ctx context.Context, server *http.Server, p *pool.Pool, poolCancel
 		poolCancel()
 	}
 
-	return errors.Join(shutdownErr, poolErr)
+	return errors.Join(httpErr, grpcErr, poolErr)
+}
+
+func stopGRPC(ctx context.Context, server *grpc.Server) error {
+	done := make(chan struct{})
+
+	go func() {
+		server.GracefulStop()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		server.Stop()
+		<-done
+		return fmt.Errorf("gRPC shutdown: %w", ctx.Err())
+	}
 }

@@ -11,6 +11,7 @@ import (
 	"example.com/order-service/internal/order"
 	"example.com/order-service/internal/pool"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
 )
 
 func TestShutdownFinishesReceipts(t *testing.T) {
@@ -40,7 +41,7 @@ func TestShutdownFinishesReceipts(t *testing.T) {
 	require.NoError(t, p.Submit(deadline, order.Order{ID: 1}))
 	require.NoError(t, p.Submit(deadline, order.Order{ID: 2}))
 
-	require.NoError(t, shutdown(deadline, server, p, poolCancel, slog.Default()))
+	require.NoError(t, shutdown(deadline, server, p, poolCancel, slog.Default(), grpc.NewServer()))
 	require.NoError(t, poolCtx.Err())
 	require.Len(t, finished, 2)
 	require.Equal(t, int64(1), <-finished)
@@ -67,7 +68,7 @@ func TestShutdownCancelsWorkersOnTimeout(t *testing.T) {
 	ctx, cancel := context.WithTimeout(deadline, 20*time.Millisecond)
 	defer cancel()
 
-	err = shutdown(ctx, &http.Server{}, p, poolCancel, slog.Default())
+	err = shutdown(ctx, &http.Server{}, p, poolCancel, slog.Default(), grpc.NewServer())
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.ErrorIs(t, poolCtx.Err(), context.Canceled)
 	require.NoError(t, p.Wait(deadline))
