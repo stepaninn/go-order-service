@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"net"
 	"net/http"
 	"testing"
 	"time"
@@ -12,6 +13,10 @@ import (
 	"example.com/order-service/internal/pool"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/health"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/test/bufconn"
 )
 
 func TestShutdownFinishesReceipts(t *testing.T) {
@@ -72,4 +77,67 @@ func TestShutdownCancelsWorkersOnTimeout(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.ErrorIs(t, poolCtx.Err(), context.Canceled)
 	require.NoError(t, p.Wait(deadline))
+}
+
+func TestRunServerReportsGRPCFailure(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	poolCtx, poolCancel := context.WithCancel(context.Background())
+	defer poolCancel()
+
+	p, err := pool.NewPool(poolCtx, config.WorkerConfig{WorkerCount: 1}, func(context.Context, order.Order) (string, error) {
+		return "ok", nil
+	}, slog.Default())
+	require.NoError(t, err)
+
+	listener := bufconn.Listen(1024)
+	require.NoError(t, listener.Close())
+	server := &http.Server{Addr: "127.0.0.1:0"}
+	err = runServer(ctx, p, poolCancel, slog.Default(), time.Second, server, grpc.NewServer(), listener)
+	require.ErrorContains(t, err, "gRPC serve")
+	require.NoError(t, p.Wait(ctx))
+}
+
+func TestStopGRPCForcesActiveRPCOnTimeout(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	listener := bufconn.Listen(1024 * 1024)
+	server := grpc.NewServer()
+	defer server.Stop()
+
+	healthpb.RegisterHealthServer(server, health.NewServer())
+
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(listener) }()
+
+	conn, err := grpc.NewClient("passthrough:///test",
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+			return listener.DialContext(ctx)
+		}),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	stream, err := healthpb.NewHealthClient(conn).Watch(ctx, &healthpb.HealthCheckRequest{})
+	require.NoError(t, err)
+	_, err = stream.Recv()
+	require.NoError(t, err)
+
+	deadline, stop := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer stop()
+
+	require.ErrorIs(t, stopGRPC(deadline, server), context.DeadlineExceeded)
+	_, err = stream.Recv()
+	require.Error(t, err)
+	require.NoError(t, ctx.Err())
+
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-ctx.Done():
+		t.Fatal("Serve did not return after Stop")
+	}
 }
