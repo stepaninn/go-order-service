@@ -43,14 +43,6 @@ func main() {
 			return fmt.Sprintf("receipt-%d", o.ID), nil
 		}
 	}
-	p, err := pool.NewPool(cfg.Worker, handle, logger)
-	if err != nil {
-		logger.Error("failed to create pool", slog.String("error", err.Error()))
-		os.Exit(1)
-	}
-
-	poolCtx, poolCancel := context.WithCancel(context.Background())
-	defer poolCancel()
 
 	repository, err := postgres.NewOrderRepository(ctx, cfg.DB)
 	if err != nil {
@@ -59,10 +51,17 @@ func main() {
 	}
 	defer repository.Close()
 
+	poolCtx, poolCancel := context.WithCancel(context.Background())
+	defer poolCancel()
+
+	p, err := pool.NewPool(poolCtx, cfg.Worker, handle, logger)
+	if err != nil {
+		logger.Error("failed to create pool", slog.String("error", err.Error()))
+		os.Exit(1)
+	}
+
 	orderService := service.NewOrderService(repository, logger, p)
 	router := handler.NewRouter(orderService, logger)
-
-	p.Start(poolCtx)
 
 	server := &http.Server{
 		Addr:    cfg.HTTPAddr,
@@ -95,13 +94,7 @@ func runServer(ctx context.Context, p *pool.Pool, poolCancel context.CancelFunc,
 
 	logger.Info("graceful shutdown started")
 
-	shutdownErr := server.Shutdown(shutdownCtx)
-	if shutdownErr != nil {
-		_ = server.Close()
-	}
-
-	poolCancel()
-	poolErr := p.Wait(shutdownCtx)
+	shutdownErr := shutdown(shutdownCtx, server, p, poolCancel, logger)
 
 	if serverErr == nil {
 		serverErr = <-done
@@ -110,11 +103,26 @@ func runServer(ctx context.Context, p *pool.Pool, poolCancel context.CancelFunc,
 		serverErr = nil
 	}
 
-	if err := errors.Join(serverErr, shutdownErr, poolErr); err != nil {
+	if err := errors.Join(serverErr, shutdownErr); err != nil {
 		return err
 	}
 
 	logger.Info("graceful shutdown completed")
 
 	return nil
+}
+
+func shutdown(ctx context.Context, server *http.Server, p *pool.Pool, poolCancel context.CancelFunc, logger *slog.Logger) error {
+	shutdownErr := server.Shutdown(ctx)
+	if shutdownErr != nil {
+		shutdownErr = errors.Join(shutdownErr, server.Close())
+	}
+
+	poolErr := p.Shutdown(ctx)
+	if poolErr != nil {
+		logger.Warn("worker pool shutdown timed out, canceling pending receipts")
+		poolCancel()
+	}
+
+	return errors.Join(shutdownErr, poolErr)
 }
