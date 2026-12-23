@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/caarlos0/env/v11"
@@ -14,6 +15,7 @@ type Config struct {
 	HTTPAddr        string `env:"HTTP_ADDR" envDefault:":8080"`
 	GRPCAddr        string `env:"GRPC_ADDR" envDefault:":9090"`
 	DB              DBConfig
+	Auth            AuthConfig
 	Worker          WorkerConfig
 	ShutdownTimeout time.Duration `env:"SHUTDOWN_TIMEOUT" envDefault:"10s"`
 }
@@ -25,6 +27,13 @@ type DBConfig struct {
 	DBConnLifetime time.Duration `env:"DB_MAX_CONN_LIFETIME" envDefault:"30m"`
 	DBQueryTimeout time.Duration `env:"DB_QUERY_TIMEOUT" envDefault:"3s"`
 	DBPingTimeout  time.Duration `env:"DB_PING_TIMEOUT" envDefault:"5s"`
+}
+
+type AuthConfig struct {
+	JWTSecret    string        `env:"JWT_SECRET,required,notEmpty"`
+	JWTTTL       time.Duration `env:"JWT_TTL" envDefault:"15m"`
+	Login        string        `env:"AUTH_LOGIN,required,notEmpty"`
+	PasswordHash string        `env:"AUTH_PASSWORD_HASH,required,notEmpty"`
 }
 
 type WorkerConfig struct {
@@ -67,6 +76,13 @@ func (c Config) Validate() error {
 
 	case c.DB.DBPingTimeout <= 0:
 		return errors.New("DB_PING_TIMEOUT must be positive")
+
+	case len(c.Auth.JWTSecret) < 32:
+		return errors.New("JWT_SECRET must contain at least 32 bytes")
+	case c.Auth.JWTTTL <= 0:
+		return errors.New("JWT_TTL must be positive")
+	case strings.TrimSpace(c.Auth.Login) == "":
+		return errors.New("AUTH_LOGIN must be not empty")
 
 	case c.Worker.WorkerCount <= 0:
 		return errors.New("WORKER_COUNT must be positive")
