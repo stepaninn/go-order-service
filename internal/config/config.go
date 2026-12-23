@@ -9,6 +9,7 @@ import (
 
 	"github.com/caarlos0/env/v11"
 	"github.com/joho/godotenv"
+	"golang.org/x/crypto/bcrypt"
 )
 
 type Config struct {
@@ -95,6 +96,10 @@ func (c Config) Validate() error {
 
 	case c.ShutdownTimeout <= 0:
 		return errors.New("SHUTDOWN_TIMEOUT must be positive")
+	}
+
+	if _, err := bcrypt.Cost([]byte(c.Auth.PasswordHash)); err != nil {
+		return errors.New("AUTH_PASSWORD_HASH must be a valid bcrypt hash")
 	}
 
 	return nil
