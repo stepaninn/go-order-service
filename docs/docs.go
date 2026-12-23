@@ -15,8 +15,65 @@ const docTemplate = `{
     "host": "{{.Host}}",
     "basePath": "{{.BasePath}}",
     "paths": {
+        "/api/v1/auth/login": {
+            "post": {
+                "description": "Use the configured login and password. In Authorize, enter Bearer followed by a space and the returned access_token",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Sign in and get a JWT",
+                "parameters": [
+                    {
+                        "description": "Login and password",
+                        "name": "credentials",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.loginRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Signed access token",
+                        "schema": {
+                            "$ref": "#/definitions/handler.loginResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid JSON (INVALID_JSON)",
+                        "schema": {
+                            "$ref": "#/definitions/handler.errorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Invalid login or password (INVALID_CREDENTIALS)",
+                        "schema": {
+                            "$ref": "#/definitions/handler.errorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error (INTERNAL_ERROR)",
+                        "schema": {
+                            "$ref": "#/definitions/handler.errorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/orders": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Return all orders sorted by creation time",
                 "produces": [
                     "application/json"
@@ -35,6 +92,12 @@ const docTemplate = `{
                             }
                         }
                     },
+                    "401": {
+                        "description": "Missing, invalid or expired Bearer token (UNAUTHORIZED)",
+                        "schema": {
+                            "$ref": "#/definitions/handler.errorResponse"
+                        }
+                    },
                     "500": {
                         "description": "Internal server error (INTERNAL_ERROR)",
                         "schema": {
@@ -50,6 +113,11 @@ const docTemplate = `{
                 }
             },
             "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Create order with status new and calculate total price",
                 "consumes": [
                     "application/json"
@@ -85,6 +153,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/handler.errorResponse"
                         }
                     },
+                    "401": {
+                        "description": "Missing, invalid or expired Bearer token (UNAUTHORIZED)",
+                        "schema": {
+                            "$ref": "#/definitions/handler.errorResponse"
+                        }
+                    },
                     "500": {
                         "description": "Internal server error (INTERNAL_ERROR)",
                         "schema": {
@@ -102,6 +176,11 @@ const docTemplate = `{
         },
         "/api/v1/orders/{id}": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Return order by its ID",
                 "produces": [
                     "application/json"
@@ -133,6 +212,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/handler.errorResponse"
                         }
                     },
+                    "401": {
+                        "description": "Missing, invalid or expired Bearer token (UNAUTHORIZED)",
+                        "schema": {
+                            "$ref": "#/definitions/handler.errorResponse"
+                        }
+                    },
                     "404": {
                         "description": "Order not found (ORDER_NOT_FOUND)",
                         "schema": {
@@ -156,6 +241,11 @@ const docTemplate = `{
         },
         "/api/v1/orders/{id}/history": {
             "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Return status changes in chronological order",
                 "produces": [
                     "application/json"
@@ -190,6 +280,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/handler.errorResponse"
                         }
                     },
+                    "401": {
+                        "description": "Missing, invalid or expired Bearer token (UNAUTHORIZED)",
+                        "schema": {
+                            "$ref": "#/definitions/handler.errorResponse"
+                        }
+                    },
                     "404": {
                         "description": "Order not found (ORDER_NOT_FOUND)",
                         "schema": {
@@ -213,6 +309,11 @@ const docTemplate = `{
         },
         "/api/v1/orders/{id}/status": {
             "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
                 "description": "Allowed transitions: new to processing or cancelled; processing to completed or cancelled. Completed and cancelled are final statuses.",
                 "consumes": [
                     "application/json"
@@ -252,6 +353,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Invalid ID (INVALID_ID), JSON (INVALID_JSON) or status (INVALID_STATUS)",
+                        "schema": {
+                            "$ref": "#/definitions/handler.errorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Missing, invalid or expired Bearer token (UNAUTHORIZED)",
                         "schema": {
                             "$ref": "#/definitions/handler.errorResponse"
                         }
@@ -314,6 +421,31 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "error": {
+                    "type": "string"
+                }
+            }
+        },
+        "handler.loginRequest": {
+            "type": "object",
+            "properties": {
+                "login": {
+                    "type": "string"
+                },
+                "password": {
+                    "type": "string"
+                }
+            }
+        },
+        "handler.loginResponse": {
+            "type": "object",
+            "properties": {
+                "access_token": {
+                    "type": "string"
+                },
+                "expires_in": {
+                    "type": "integer"
+                },
+                "token_type": {
                     "type": "string"
                 }
             }
@@ -399,6 +531,14 @@ const docTemplate = `{
                     "$ref": "#/definitions/order.Status"
                 }
             }
+        }
+    },
+    "securityDefinitions": {
+        "BearerAuth": {
+            "description": "Enter Bearer followed by a space and the access_token returned by POST /api/v1/auth/login",
+            "type": "apiKey",
+            "name": "Authorization",
+            "in": "header"
         }
     }
 }`

@@ -21,11 +21,13 @@ func (h *Handler) health(w http.ResponseWriter, r *http.Request) {
 // @Summary Create order
 // @Description Create order with status new and calculate total price
 // @Tags orders
+// @Security BearerAuth
 // @Accept json
 // @Produce json
 // @Param input body order.CreateOrderInput true "Items in order"
 // @Success 201 {object} order.Order "Order created"
 // @Failure 400 {object} errorResponse "Invalid JSON (INVALID_JSON) or invalid order (INVALID_ORDER)"
+// @Failure 401 {object} errorResponse "Missing, invalid or expired Bearer token (UNAUTHORIZED)"
 // @Failure 500 {object} errorResponse "Internal server error (INTERNAL_ERROR)"
 // @Failure 503 {object} errorResponse "Server temporarily unavailable (OPERATION_TIMEOUT)"
 // @Router /api/v1/orders [post]
@@ -68,10 +70,12 @@ func (h *Handler) createOrder(w http.ResponseWriter, r *http.Request) {
 // @Summary Get order by ID
 // @Description Return order by its ID
 // @Tags orders
+// @Security BearerAuth
 // @Produce json
 // @Param id path int true "Order ID" minimum(1)
 // @Success 200 {object} order.Order "Order found"
 // @Failure 400 {object} errorResponse "Invalid order ID (INVALID_ID)"
+// @Failure 401 {object} errorResponse "Missing, invalid or expired Bearer token (UNAUTHORIZED)"
 // @Failure 404 {object} errorResponse "Order not found (ORDER_NOT_FOUND)"
 // @Failure 500 {object} errorResponse "Internal server error (INTERNAL_ERROR)"
 // @Failure 503 {object} errorResponse "Server temporarily unavailable (OPERATION_TIMEOUT)"
@@ -114,8 +118,10 @@ func (h *Handler) getOrderByID(w http.ResponseWriter, r *http.Request) {
 // @Summary List orders
 // @Description Return all orders sorted by creation time
 // @Tags orders
+// @Security BearerAuth
 // @Produce json
 // @Success 200 {array} order.Order "Orders"
+// @Failure 401 {object} errorResponse "Missing, invalid or expired Bearer token (UNAUTHORIZED)"
 // @Failure 500 {object} errorResponse "Internal server error (INTERNAL_ERROR)"
 // @Failure 503 {object} errorResponse "Server temporarily unavailable (OPERATION_TIMEOUT)"
 // @Router /api/v1/orders [get]
@@ -140,12 +146,14 @@ func (h *Handler) listOrders(w http.ResponseWriter, r *http.Request) {
 // @Summary Update order status
 // @Description Allowed transitions: new to processing or cancelled; processing to completed or cancelled. Completed and cancelled are final statuses.
 // @Tags orders
+// @Security BearerAuth
 // @Accept json
 // @Produce json
 // @Param id path int true "Order ID" minimum(1)
 // @Param input body order.UpdateStatusInput true "New order status"
 // @Success 200 {object} order.Order "Order updated"
 // @Failure 400 {object} errorResponse "Invalid ID (INVALID_ID), JSON (INVALID_JSON) or status (INVALID_STATUS)"
+// @Failure 401 {object} errorResponse "Missing, invalid or expired Bearer token (UNAUTHORIZED)"
 // @Failure 404 {object} errorResponse "Order not found (ORDER_NOT_FOUND)"
 // @Failure 409 {object} errorResponse "Status transition is not allowed (INVALID_STATUS_TRANSITION)"
 // @Failure 500 {object} errorResponse "Internal server error (INTERNAL_ERROR)"
@@ -215,10 +223,12 @@ func (h *Handler) updateStatus(w http.ResponseWriter, r *http.Request) {
 // @Summary Get order history
 // @Description Return status changes in chronological order
 // @Tags orders
+// @Security BearerAuth
 // @Produce json
 // @Param id path int true "Order ID" minimum(1)
 // @Success 200 {array} order.StatusChange "Order history"
 // @Failure 400 {object} errorResponse "Invalid order ID (INVALID_ID)"
+// @Failure 401 {object} errorResponse "Missing, invalid or expired Bearer token (UNAUTHORIZED)"
 // @Failure 404 {object} errorResponse "Order not found (ORDER_NOT_FOUND)"
 // @Failure 500 {object} errorResponse "Internal server error (INTERNAL_ERROR)"
 // @Failure 503 {object} errorResponse "Server temporarily unavailable (OPERATION_TIMEOUT)"

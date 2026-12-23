@@ -18,6 +18,17 @@ type loginResponse struct {
 	ExpiresIn   int64  `json:"expires_in"`
 }
 
+// @Summary Sign in and get a JWT
+// @Description Use the configured login and password. In Authorize, enter Bearer followed by a space and the returned access_token
+// @Tags auth
+// @Accept json
+// @Produce json
+// @Param credentials body loginRequest true "Login and password"
+// @Success 200 {object} loginResponse "Signed access token"
+// @Failure 400 {object} errorResponse "Invalid JSON (INVALID_JSON)"
+// @Failure 401 {object} errorResponse "Invalid login or password (INVALID_CREDENTIALS)"
+// @Failure 500 {object} errorResponse "Internal server error (INTERNAL_ERROR)"
+// @Router /api/v1/auth/login [post]
 func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 
