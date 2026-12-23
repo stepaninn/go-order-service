@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"example.com/order-service/internal/auth"
 	"example.com/order-service/internal/config"
 	"example.com/order-service/internal/handler"
 	"example.com/order-service/internal/order"
@@ -35,6 +36,12 @@ func main() {
 	cfg, err := config.Load()
 	if err != nil {
 		logger.Error("failed to load config", slog.String("error", err.Error()))
+		os.Exit(1)
+	}
+
+	tokens, err := auth.NewManager(cfg.Auth.JWTSecret, cfg.Auth.JWTTTL, "order-service")
+	if err != nil {
+		logger.Error("failed to create JWT manager", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
 
@@ -67,7 +74,7 @@ func main() {
 	}
 
 	orderService := service.NewOrderService(repository, logger, p)
-	router := handler.NewRouter(orderService, logger)
+	router := handler.NewRouter(orderService, logger, tokens, cfg.Auth.Login, cfg.Auth.PasswordHash)
 
 	server := &http.Server{
 		Addr:    cfg.HTTPAddr,

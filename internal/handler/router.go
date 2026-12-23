@@ -28,14 +28,31 @@ type Handler struct {
 	passwordHash []byte
 }
 
-func NewRouter(service OrderService, logger *slog.Logger) http.Handler {
-	h := &Handler{service: service, logger: logger}
+func NewRouter(
+	service OrderService,
+	logger *slog.Logger,
+	tokens *auth.Manager,
+	loginName string,
+	passwordHash string,
+) http.Handler {
+	h := &Handler{
+		service:      service,
+		logger:       logger,
+		tokens:       tokens,
+		loginName:    loginName,
+		passwordHash: []byte(passwordHash),
+	}
 	router := chi.NewRouter()
 	router.Use(requestIDMiddleware, h.requestLoggingMiddleware, h.recoveryMiddleware)
 
 	router.Get("/health", h.health)
 	router.Get("/swagger/*", httpSwagger.Handler(httpSwagger.URL("/swagger/doc.json")))
+
+	router.Post("/api/v1/auth/login", h.login)
+
 	router.Route("/api/v1/orders", func(r chi.Router) {
+		r.Use(h.authMiddleware)
+
 		r.Post("/", h.createOrder)
 		r.Get("/", h.listOrders)
 		r.Get("/{id}", h.getOrderByID)

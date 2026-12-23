@@ -2,23 +2,28 @@ package handler_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"example.com/order-service/internal/auth"
 	"example.com/order-service/internal/handler"
 	"example.com/order-service/internal/order"
 	"example.com/order-service/internal/service"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/bcrypt"
 )
 
 type repository struct {
-	stored  order.Order
-	listErr error
+	stored      order.Order
+	listErr     error
+	listSubject string
 }
 
 func (r *repository) CreateOrder(_ context.Context, o order.Order) (order.Order, error) {
@@ -39,6 +44,7 @@ func (r *repository) GetOrderByID(_ context.Context, id int64) (order.Order, err
 }
 
 func (r *repository) ListOrders(ctx context.Context) ([]order.Order, error) {
+	r.listSubject, _ = handler.SubjectFromContext(ctx)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -68,16 +74,33 @@ type submitter struct{}
 
 func (submitter) Submit(context.Context, order.Order) error { return nil }
 
-func TestOrdersHTTP(t *testing.T) {
+func newTestRouter(t *testing.T, repo *repository) (http.Handler, *auth.Manager) {
+	t.Helper()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	repo := &repository{}
-	router := handler.NewRouter(service.NewOrderService(repo, logger, submitter{}), logger)
+	tokens, err := auth.NewManager("01234567890123456789012345678901", 15*time.Minute, "order-service")
+	require.NoError(t, err)
+	hash, err := bcrypt.GenerateFromPassword([]byte("test-password"), bcrypt.MinCost)
+	require.NoError(t, err)
 
+	orders := service.NewOrderService(repo, logger, submitter{})
+	return handler.NewRouter(orders, logger, tokens, "student", string(hash)), tokens
+}
+
+func TestOrdersHTTP(t *testing.T) {
+	repo := &repository{}
+	router, tokens := newTestRouter(t, repo)
+	token, err := tokens.Issue("student")
+	require.NoError(t, err)
+
+	const orders = "/api/v1/orders"
 	check := func(method, path, body string, status int, want string) {
 		t.Helper()
 
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
+		if strings.HasPrefix(path, orders) {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
 		rec := httptest.NewRecorder()
 
 		router.ServeHTTP(rec, req)
@@ -88,7 +111,6 @@ func TestOrdersHTTP(t *testing.T) {
 		require.JSONEq(t, want, rec.Body.String(), "%s %s", method, path)
 	}
 
-	const orders = "/api/v1/orders"
 	const input = `{"items":[{"name":"keyboard","quantity":2,"price":500}]}`
 	const created = `{"id":7,"items":[{"name":"keyboard","quantity":2,"price":500}],"total_price":1000,"status":"new","created_at":"2026-01-01T00:00:00Z"}`
 
@@ -116,4 +138,85 @@ func TestOrdersHTTP(t *testing.T) {
 	check("GET", orders, "", 500, `{"error":"internal server error","code":"INTERNAL_ERROR"}`)
 	repo.listErr = context.DeadlineExceeded
 	check("GET", orders, "", 503, `{"error":"service unavailable","code":"OPERATION_TIMEOUT"}`)
+}
+
+func TestLoginHTTP(t *testing.T) {
+	repo := &repository{}
+	router, _ := newTestRouter(t, repo)
+	login := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/api/v1/auth/login", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	for _, tc := range []struct{ name, body string }{
+		{"wrong login", `{"login":"other","password":"test-password"}`},
+		{"wrong password", `{"login":"student","password":"wrong"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := login(tc.body)
+			require.Equal(t, http.StatusUnauthorized, rec.Code)
+			require.JSONEq(t, `{"error":"invalid credentials","code":"INVALID_CREDENTIALS"}`, rec.Body.String())
+		})
+	}
+
+	t.Run("invalid JSON", func(t *testing.T) {
+		rec := login("{")
+		require.Equal(t, http.StatusBadRequest, rec.Code)
+		require.JSONEq(t, `{"error":"invalid JSON body","code":"INVALID_JSON"}`, rec.Body.String())
+	})
+
+	t.Run("access orders with issued token", func(t *testing.T) {
+		rec := login(`{"login":"student","password":"test-password"}`)
+		require.Equal(t, http.StatusOK, rec.Code)
+
+		var result struct {
+			AccessToken string `json:"access_token"`
+			TokenType   string `json:"token_type"`
+			ExpiresIn   int64  `json:"expires_in"`
+		}
+
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
+		require.NotEmpty(t, result.AccessToken)
+		require.Equal(t, "Bearer", result.TokenType)
+		require.Equal(t, int64(900), result.ExpiresIn)
+
+		req := httptest.NewRequest("GET", "/api/v1/orders", nil)
+		req.Header.Set("Authorization", "Bearer "+result.AccessToken)
+		rec = httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.JSONEq(t, "[]", rec.Body.String())
+		require.Equal(t, "student", repo.listSubject)
+	})
+}
+
+func TestOrdersRequireJWT(t *testing.T) {
+	router, tokens := newTestRouter(t, &repository{})
+	token, err := tokens.Issue("student")
+	require.NoError(t, err)
+
+	for _, tc := range []struct{ method, path, header string }{
+		{"GET", "/api/v1/orders", ""},
+		{"POST", "/api/v1/orders", ""},
+		{"GET", "/api/v1/orders/7", ""},
+		{"PATCH", "/api/v1/orders/7/status", ""},
+		{"GET", "/api/v1/orders/7/history", ""},
+		{"GET", "/api/v1/orders", "Basic " + token},
+		{"GET", "/api/v1/orders", "Bearer"},
+		{"GET", "/api/v1/orders", "Bearer " + token + "extra"},
+	} {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			if tc.header != "" {
+				req.Header.Set("Authorization", tc.header)
+			}
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusUnauthorized, rec.Code)
+			require.JSONEq(t, `{"error":"unauthorized","code":"UNAUTHORIZED"}`, rec.Body.String())
+		})
+	}
 }
