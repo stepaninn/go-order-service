@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	_ "example.com/order-service/docs"
+	"example.com/order-service/internal/auth"
 	"example.com/order-service/internal/order"
 	"github.com/go-chi/chi/v5"
 	httpSwagger "github.com/swaggo/http-swagger"
@@ -20,8 +21,11 @@ type OrderService interface {
 }
 
 type Handler struct {
-	service OrderService
-	logger  *slog.Logger
+	service      OrderService
+	logger       *slog.Logger
+	tokens       *auth.Manager
+	loginName    string
+	passwordHash []byte
 }
 
 func NewRouter(service OrderService, logger *slog.Logger) http.Handler {

@@ -36,6 +36,10 @@ func NewManager(secret string, ttl time.Duration, issuer string) (*Manager, erro
 	}, nil
 }
 
+func (m *Manager) TTL() time.Duration {
+	return m.ttl
+}
+
 func (m *Manager) Issue(subject string) (string, error) {
 	if subject == "" {
 		return "", errors.New("token subject must not be empty")
