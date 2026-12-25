@@ -171,19 +171,19 @@ func (r *OrderRepository) ListOrders(ctx context.Context) ([]order.Order, error)
 	const orders_query = `
 		SELECT id, total_price, status, created_at
 		FROM orders
-		ORDER BY created_at, id
+		ORDER BY created_at, id ASC
 	`
 	const items_query = `
-		SELECT name, quantity, price
+		SELECT order_id, name, quantity, price
 		FROM items
-		WHERE order_id = $1
-		ORDER BY id
+		WHERE order_id = ANY($1::BIGINT[])
+		ORDER BY order_id, id ASC
 	`
 	const history_query = `
-		SELECT status, changed_at
+		SELECT order_id, status, changed_at
 		FROM history
-		WHERE order_id = $1
-		ORDER BY changed_at, id;
+		WHERE order_id = ANY($1::BIGINT[])
+		ORDER BY order_id, changed_at, id ASC
 	`
 
 	queryCtx, cancel := context.WithTimeout(ctx, r.queryTimeout)
@@ -201,18 +201,49 @@ func (r *OrderRepository) ListOrders(ctx context.Context) ([]order.Order, error)
 		return []order.Order{}, fmt.Errorf("list orders: %w", err)
 	}
 
-	for i := range orders {
-		if err := tx.SelectContext(queryCtx, &orders[i].Items, items_query, orders[i].ID); err != nil {
-			return []order.Order{}, fmt.Errorf("get item %d for order %d: %w", i, orders[i].ID, err)
-		}
+	if len(orders) == 0 {
+		return orders, nil
+	}
 
-		if err := tx.SelectContext(queryCtx, &orders[i].History, history_query, orders[i].ID); err != nil {
-			return []order.Order{}, fmt.Errorf("get history %d for order %d: %w", i, orders[i].ID, err)
-		}
+	ids := make([]int64, len(orders))
+	indexByID := make(map[int64]int, len(orders))
+	for i, o := range orders {
+		ids[i] = o.ID
+		indexByID[o.ID] = i
+	}
+
+	type itemRow struct {
+		OrderID int64 `db:"order_id"`
+		order.Item
+	}
+
+	items := make([]itemRow, 0)
+	if err := tx.SelectContext(queryCtx, &items, items_query, ids); err != nil {
+		return []order.Order{}, fmt.Errorf("get items: %w", err)
+	}
+
+	type historyRow struct {
+		OrderID int64 `db:"order_id"`
+		order.StatusChange
+	}
+
+	history := make([]historyRow, 0)
+	if err := tx.SelectContext(queryCtx, &history, history_query, ids); err != nil {
+		return []order.Order{}, fmt.Errorf("get history: %w", err)
 	}
 
 	if err := tx.Commit(); err != nil {
 		return []order.Order{}, err
+	}
+
+	for _, row := range items {
+		o := &orders[indexByID[row.OrderID]]
+		o.Items = append(o.Items, row.Item)
+	}
+
+	for _, row := range history {
+		o := &orders[indexByID[row.OrderID]]
+		o.History = append(o.History, row.StatusChange)
 	}
 
 	return orders, nil
