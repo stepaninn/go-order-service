@@ -2,6 +2,7 @@ package handler_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -24,6 +25,8 @@ type repository struct {
 	stored      order.Order
 	listErr     error
 	listSubject string
+	listParams  *order.ListOrdersParams
+	nextCursor  *order.ListOrdersCursor
 }
 
 func (r *repository) CreateOrder(_ context.Context, o order.Order) (order.Order, error) {
@@ -43,19 +46,20 @@ func (r *repository) GetOrderByID(_ context.Context, id int64) (order.Order, err
 	return r.stored, nil
 }
 
-func (r *repository) ListOrders(ctx context.Context) ([]order.Order, error) {
+func (r *repository) ListOrders(ctx context.Context, params order.ListOrdersParams) (order.ListOrdersResult, error) {
+	r.listParams = &params
 	r.listSubject, _ = handler.SubjectFromContext(ctx)
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return order.ListOrdersResult{}, ctx.Err()
 	}
 	if r.listErr != nil {
-		return nil, r.listErr
+		return order.ListOrdersResult{}, r.listErr
 	}
 	if r.stored.ID == 0 {
-		return []order.Order{}, nil
+		return order.ListOrdersResult{Orders: []order.Order{}}, nil
 	}
 
-	return []order.Order{r.stored}, nil
+	return order.ListOrdersResult{Orders: []order.Order{r.stored}, NextCursor: r.nextCursor}, nil
 }
 
 func (r *repository) UpdateStatus(_ context.Context, id int64, from, to order.Status) (order.StatusChange, error) {
@@ -119,9 +123,9 @@ func TestOrdersHTTP(t *testing.T) {
 	check("GET", "/health", "", 200, `{"status":"ok"}`)
 	check("POST", orders, `{`, 400, `{"error":"invalid JSON body","code":"INVALID_JSON"}`)
 	check("POST", orders, `{"items":[]}`, 400, `{"error":"invalid order","code":"INVALID_ORDER"}`)
-	check("GET", orders, "", 200, "[]")
+	check("GET", orders, "", 200, `{"orders":[],"next_cursor":null,"has_more":false}`)
 	check("POST", orders, input, 201, created)
-	check("GET", orders, "", 200, "["+created+"]")
+	check("GET", orders, "", 200, `{"orders":[`+created+`],"next_cursor":null,"has_more":false}`)
 	check("GET", orders+"/7", "", 200, created)
 	check("GET", orders+"/0", "", 400, `{"error":"id must be a positive integer","code":"INVALID_ID"}`)
 	check("GET", orders+"/8", "", 404, `{"error":"order not found","code":"ORDER_NOT_FOUND"}`)
@@ -188,7 +192,7 @@ func TestLoginHTTP(t *testing.T) {
 		rec = httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		require.Equal(t, http.StatusOK, rec.Code)
-		require.JSONEq(t, "[]", rec.Body.String())
+		require.JSONEq(t, `{"orders":[],"next_cursor":null,"has_more":false}`, rec.Body.String())
 		require.Equal(t, "student", repo.listSubject)
 	})
 }
@@ -217,6 +221,79 @@ func TestOrdersRequireJWT(t *testing.T) {
 			router.ServeHTTP(rec, req)
 			require.Equal(t, http.StatusUnauthorized, rec.Code)
 			require.JSONEq(t, `{"error":"unauthorized","code":"UNAUTHORIZED"}`, rec.Body.String())
+		})
+	}
+}
+
+func TestListOrdersPaginationHTTP(t *testing.T) {
+	repo := &repository{}
+	router, tokens := newTestRouter(t, repo)
+	token, err := tokens.Issue("student")
+	require.NoError(t, err)
+
+	get := func(t *testing.T, query string, status int) []byte {
+		t.Helper()
+
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/orders"+query, nil)
+
+		req.Header.Set("Authorization", "Bearer "+token)
+
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+
+		require.Equal(t, status, rec.Code, rec.Body.String())
+
+		return rec.Body.Bytes()
+	}
+
+	t.Run("round trip", func(t *testing.T) {
+		stamp := time.Date(2026, 1, 1, 12, 30, 0, 123456000, time.UTC)
+		first := &order.ListOrdersCursor{LastID: 7, LastCreatedAt: stamp}
+		repo.stored = order.Order{ID: 7, CreatedAt: stamp}
+		repo.nextCursor = first
+
+		var page struct {
+			Orders []order.Order `json:"orders"`
+			Next   string        `json:"next_cursor"`
+			More   bool          `json:"has_more"`
+		}
+
+		body := get(t, "", 200)
+		err := json.Unmarshal(body, &page)
+		require.NoError(t, err)
+
+		require.Equal(t, &order.ListOrdersParams{Limit: 20}, repo.listParams)
+		require.Len(t, page.Orders, 1)
+
+		require.Equal(t, int64(7), page.Orders[0].ID)
+		require.True(t, page.More)
+		require.NotEmpty(t, page.Next)
+
+		_, err = base64.RawURLEncoding.DecodeString(page.Next)
+		require.NoError(t, err)
+
+		repo.nextCursor = nil
+		repo.stored = order.Order{}
+		body = get(t, "?limit=1&cursor="+page.Next, 200)
+
+		require.Equal(t, &order.ListOrdersParams{Limit: 1, Cursor: first}, repo.listParams)
+		require.JSONEq(t, `{"orders":[],"next_cursor":null,"has_more":false}`, string(body))
+	})
+	encode := func(raw string) string { return base64.RawURLEncoding.EncodeToString([]byte(raw)) }
+	for _, query := range []string{"limit=", "limit=abc", "limit=0", "limit=-1", "limit=101", "cursor=", "cursor=***", "cursor=" + encode("{"), "cursor=" + encode("{}"), "cursor=" + encode("null"), "cursor=" + encode(`{"LastID":7}`), "cursor=" + encode(`{"LastID":-1,"LastCreatedAt":"2026-01-01T00:00:00Z"}`)} {
+		t.Run(query, func(t *testing.T) {
+			repo.listParams = nil
+			body := get(t, "?"+query, 400)
+			var response struct {
+				Code string `json:"code"`
+			}
+			require.NoError(t, json.Unmarshal(body, &response))
+			if strings.HasPrefix(query, "limit") {
+				require.Equal(t, "INVALID_LIMIT", response.Code)
+			} else {
+				require.Equal(t, "INVALID_CURSOR", response.Code)
+			}
+			require.Nil(t, repo.listParams)
 		})
 	}
 }
