@@ -2,7 +2,10 @@ package postgres
 
 import (
 	"context"
+	"fmt"
 	"testing"
+
+	"example.com/order-service/internal/order"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -33,27 +36,28 @@ func TestListOrders(t *testing.T) {
 	`)
 	require.NoError(t, err)
 
-	got, err := repo.ListOrders(ctx)
+	got, err := repo.ListOrders(ctx, order.ListOrdersParams{Limit: 20})
 	require.NoError(t, err)
-	require.Len(t, got, 3)
-	assert.Equal(t, int64(2), got[0].ID)
-	assert.Empty(t, got[0].Items)
-	assert.Empty(t, got[0].History)
+	require.Nil(t, got.NextCursor)
+	require.Len(t, got.Orders, 3)
+	assert.Equal(t, int64(2), got.Orders[2].ID)
+	assert.Empty(t, got.Orders[2].Items)
+	assert.Empty(t, got.Orders[2].History)
 
 	second, err := repo.GetOrderByID(ctx, 3)
 	require.NoError(t, err)
-	third, err := repo.GetOrderByID(ctx, 1)
+	first, err := repo.GetOrderByID(ctx, 1)
 	require.NoError(t, err)
 
-	assert.Equal(t, second, got[1])
-	assert.Equal(t, third, got[2])
+	assert.Equal(t, second, got.Orders[1])
+	assert.Equal(t, first, got.Orders[0])
 }
 
 func TestListOrdersCanceled(t *testing.T) {
 	repo, _ := openTestRepository(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := repo.ListOrders(ctx)
+	_, err := repo.ListOrders(ctx, order.ListOrdersParams{Limit: 20})
 	require.ErrorIs(t, err, context.Canceled)
 }
 
@@ -83,9 +87,10 @@ func TestListOrdersQueryCount(t *testing.T) {
 	defer db.Close()
 	repo := &OrderRepository{db: db, queryTimeout: cfg.DBQueryTimeout}
 
-	empty, err := repo.ListOrders(ctx)
+	empty, err := repo.ListOrders(ctx, order.ListOrdersParams{Limit: 20})
 	require.NoError(t, err)
-	assert.Empty(t, empty)
+	assert.Equal(t, []order.Order{}, empty.Orders)
+	assert.Nil(t, empty.NextCursor)
 	assert.Equal(t, 1, counter.count)
 
 	for i := 1; i <= 3; i++ {
@@ -93,9 +98,92 @@ func TestListOrdersQueryCount(t *testing.T) {
 		require.NoError(t, err)
 
 		counter.count = 0
-		orders, err := repo.ListOrders(ctx)
+		orders, err := repo.ListOrders(ctx, order.ListOrdersParams{Limit: 20})
 		require.NoError(t, err)
-		require.Len(t, orders, i)
+		require.Len(t, orders.Orders, i)
 		assert.Equal(t, 3, counter.count, "orders: %d", i)
 	}
+
+	params := order.ListOrdersParams{Limit: 2}
+	for _, size := range []int{2, 1} {
+		counter.count = 0
+		page, err := repo.ListOrders(ctx, params)
+		require.NoError(t, err)
+		require.Len(t, page.Orders, size)
+		require.Equal(t, 3, counter.count)
+		for _, got := range page.Orders {
+			want, err := setup.GetOrderByID(ctx, got.ID)
+			require.NoError(t, err)
+			require.Equal(t, want, got)
+		}
+		params.Cursor = page.NextCursor
+	}
+	require.Nil(t, params.Cursor)
+}
+
+func TestListOrdersPages(t *testing.T) {
+	repo, _ := openTestRepository(t)
+	ctx := context.Background()
+
+	_, err := repo.DB().ExecContext(ctx, `
+		INSERT INTO orders (created_at) VALUES
+		('2026-01-01 12:00:00.123455+00'),
+		('2026-01-01 12:00:00.123456+00'),
+		('2026-01-01 12:00:00.123455+00'),
+		('2026-01-01 12:00:00.123454+00'),
+		('2026-01-01 12:00:00.123455+00'),
+		('2026-01-01 12:00:00.123453+00');
+ 	`)
+	require.NoError(t, err)
+
+	want := []int64{2, 5, 3, 1, 4, 6}
+	for _, limit := range []int{1, 2, 3, 4, 6, 100} {
+		t.Run(fmt.Sprintf("limit=%d", limit), func(t *testing.T) {
+			params := order.ListOrdersParams{Limit: limit}
+			for start := 0; start < len(want); start += limit {
+				page, err := repo.ListOrders(ctx, params)
+				require.NoError(t, err)
+
+				end := min(start+limit, len(want))
+				require.Len(t, page.Orders, end-start)
+
+				for i, o := range page.Orders {
+					require.Equal(t, want[start+i], o.ID)
+				}
+				if end == len(want) {
+					require.Nil(t, page.NextCursor)
+					break
+				}
+
+				last := page.Orders[len(page.Orders)-1]
+				require.NotNil(t, page.NextCursor)
+				require.Equal(t, last.ID, page.NextCursor.LastID)
+				require.True(t, last.CreatedAt.Equal(page.NextCursor.LastCreatedAt))
+				params.Cursor = page.NextCursor
+			}
+		})
+	}
+}
+
+func TestListOrdersAfterBoundaryDeleted(t *testing.T) {
+	repo, _ := openTestRepository(t)
+	ctx := context.Background()
+	_, err := repo.DB().ExecContext(ctx, `INSERT INTO orders (created_at) VALUES ('2026-01-01'),('2026-01-02'),('2026-01-03')`)
+	require.NoError(t, err)
+
+	first, err := repo.ListOrders(ctx, order.ListOrdersParams{Limit: 2})
+	require.NoError(t, err)
+
+	require.NotNil(t, first.NextCursor)
+	require.Equal(t, int64(2), first.NextCursor.LastID)
+
+	_, err = repo.DB().ExecContext(ctx, `DELETE FROM orders WHERE id=2; INSERT INTO orders (created_at) VALUES ('2026-01-04')`)
+	require.NoError(t, err)
+
+	last, err := repo.ListOrders(ctx, order.ListOrdersParams{Limit: 2, Cursor: first.NextCursor})
+	require.NoError(t, err)
+
+	require.Len(t, last.Orders, 1)
+	require.Equal(t, int64(1), last.Orders[0].ID)
+	require.Nil(t, last.NextCursor)
 }

@@ -85,9 +85,9 @@ func sampleOrder() order.Order {
 func TestOrderAfterReconnect(t *testing.T) {
 	repo, cfg := openTestRepository(t)
 	ctx := context.Background()
-	empty, err := repo.ListOrders(ctx)
+	empty, err := repo.ListOrders(ctx, order.ListOrdersParams{Limit: 20})
 	require.NoError(t, err)
-	assert.Equal(t, []order.Order{}, empty)
+	assert.Equal(t, []order.Order{}, empty.Orders)
 
 	want := sampleOrder()
 	created, err := repo.CreateOrder(ctx, want)
@@ -117,9 +117,9 @@ func TestOrderAfterReconnect(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
 
-	list, err := reopened.ListOrders(ctx)
+	list, err := reopened.ListOrders(ctx, order.ListOrdersParams{Limit: 20})
 	require.NoError(t, err)
-	assert.Equal(t, []order.Order{want}, list)
+	assert.Equal(t, []order.Order{want}, list.Orders)
 
 	_, err = reopened.GetOrderByID(ctx, created.ID+1)
 	assert.ErrorIs(t, err, order.ErrOrderNotFound)
@@ -138,10 +138,10 @@ func TestCreateOrderRollback(t *testing.T) {
 	_, err = repo.CreateOrder(ctx, sampleOrder())
 	require.Error(t, err)
 
-	orders, err := repo.ListOrders(ctx)
+	orders, err := repo.ListOrders(ctx, order.ListOrdersParams{Limit: 20})
 	require.NoError(t, err)
 
-	assert.Empty(t, orders)
+	assert.Empty(t, orders.Orders)
 }
 
 func TestUpdateStatusRollback(t *testing.T) {
