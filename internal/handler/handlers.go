@@ -119,12 +119,22 @@ func (h *Handler) getOrderByID(w http.ResponseWriter, r *http.Request) {
 	h.writeJSON(w, r, http.StatusOK, o)
 }
 
+type ListOrdersOutput struct {
+	Orders     []order.Order `json:"orders"`
+	NextCursor *string       `json:"next_cursor"`
+	HasMore    bool          `json:"has_more"`
+}
+
 // @Summary List orders
-// @Description Return all orders sorted by creation time
+// @Description Return one page of orders, newest first. Orders with the same creation time are sorted by descending ID
+// @Description Omit cursor for the first page. While has_more is true, pass next_cursor unchanged as cursor in the next request
 // @Tags orders
 // @Security BearerAuth
 // @Produce json
-// @Success 200 {array} order.Order "Orders"
+// @Param limit query int false "Maximum number of orders per page" minimum(1) maximum(100) default(20)
+// @Param cursor query string false "Opaque next_cursor from the previous page"
+// @Success 200 {object} ListOrdersOutput "Page of orders"
+// @Failure 400 {object} errorResponse "Invalid limit or cursor (INVALID_LIMIT, INVALID_CURSOR)"
 // @Failure 401 {object} errorResponse "Missing, invalid or expired Bearer token (UNAUTHORIZED)"
 // @Failure 500 {object} errorResponse "Internal server error (INTERNAL_ERROR)"
 // @Failure 503 {object} errorResponse "Server temporarily unavailable (OPERATION_TIMEOUT)"
@@ -190,12 +200,6 @@ func (h *Handler) listOrders(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-	}
-
-	type ListOrdersOutput struct {
-		Orders     []order.Order `json:"orders"`
-		NextCursor *string       `json:"next_cursor"`
-		HasMore    bool          `json:"has_more"`
 	}
 
 	var output ListOrdersOutput

@@ -74,7 +74,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Return all orders sorted by creation time",
+                "description": "Return one page of orders, newest first. Orders with the same creation time are sorted by descending ID\nOmit cursor for the first page. While has_more is true, pass next_cursor unchanged as cursor in the next request",
                 "produces": [
                     "application/json"
                 ],
@@ -82,14 +82,34 @@ const docTemplate = `{
                     "orders"
                 ],
                 "summary": "List orders",
+                "parameters": [
+                    {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 20,
+                        "description": "Maximum number of orders per page",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Opaque next_cursor from the previous page",
+                        "name": "cursor",
+                        "in": "query"
+                    }
+                ],
                 "responses": {
                     "200": {
-                        "description": "Orders",
+                        "description": "Page of orders",
                         "schema": {
-                            "type": "array",
-                            "items": {
-                                "$ref": "#/definitions/order.Order"
-                            }
+                            "$ref": "#/definitions/handler.ListOrdersOutput"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid limit or cursor (INVALID_LIMIT, INVALID_CURSOR)",
+                        "schema": {
+                            "$ref": "#/definitions/handler.errorResponse"
                         }
                     },
                     "401": {
@@ -414,6 +434,23 @@ const docTemplate = `{
         }
     },
     "definitions": {
+        "handler.ListOrdersOutput": {
+            "type": "object",
+            "properties": {
+                "has_more": {
+                    "type": "boolean"
+                },
+                "next_cursor": {
+                    "type": "string"
+                },
+                "orders": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/order.Order"
+                    }
+                }
+            }
+        },
         "handler.errorResponse": {
             "type": "object",
             "properties": {

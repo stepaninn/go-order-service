@@ -1,5 +1,16 @@
 basePath: /
 definitions:
+  handler.ListOrdersOutput:
+    properties:
+      has_more:
+        type: boolean
+      next_cursor:
+        type: string
+      orders:
+        items:
+          $ref: '#/definitions/order.Order'
+        type: array
+    type: object
   handler.errorResponse:
     properties:
       code:
@@ -122,16 +133,32 @@ paths:
       - auth
   /api/v1/orders:
     get:
-      description: Return all orders sorted by creation time
+      description: |-
+        Return one page of orders, newest first. Orders with the same creation time are sorted by descending ID
+        Omit cursor for the first page. While has_more is true, pass next_cursor unchanged as cursor in the next request
+      parameters:
+      - default: 20
+        description: Maximum number of orders per page
+        in: query
+        maximum: 100
+        minimum: 1
+        name: limit
+        type: integer
+      - description: Opaque next_cursor from the previous page
+        in: query
+        name: cursor
+        type: string
       produces:
       - application/json
       responses:
         "200":
-          description: Orders
+          description: Page of orders
           schema:
-            items:
-              $ref: '#/definitions/order.Order'
-            type: array
+            $ref: '#/definitions/handler.ListOrdersOutput'
+        "400":
+          description: Invalid limit or cursor (INVALID_LIMIT, INVALID_CURSOR)
+          schema:
+            $ref: '#/definitions/handler.errorResponse'
         "401":
           description: Missing, invalid or expired Bearer token (UNAUTHORIZED)
           schema:
