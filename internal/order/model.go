@@ -14,11 +14,17 @@ const (
 	StatusCancelled  Status = "cancelled"
 )
 
+const (
+	DefaultPageLimit = 20
+	MaxPageLimit     = 100
+)
+
 var (
 	ErrOrderNotFound           = errors.New("order not found")
 	ErrInvalidOrder            = errors.New("invalid order")
 	ErrInvalidStatus           = errors.New("invalid status")
 	ErrInvalidStatusTransition = errors.New("invalid status transition")
+	ErrInvalidLimit            = errors.New("limit must be positive integer")
 )
 
 func (s Status) Valid() bool {
@@ -56,4 +62,19 @@ type CreateOrderInput struct {
 
 type UpdateStatusInput struct {
 	Status Status `json:"status"`
+}
+
+type ListOrdersCursor struct {
+	LastCreatedAt time.Time
+	LastID        int64
+}
+
+type ListOrdersParams struct {
+	Limit  int
+	Cursor *ListOrdersCursor
+}
+
+type ListOrdersResult struct {
+	Orders     []Order
+	NextCursor *ListOrdersCursor
 }

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"example.com/order-service/internal/config"
@@ -167,11 +168,15 @@ func (r *OrderRepository) GetOrderByID(ctx context.Context, id int64) (order.Ord
 	return o, nil
 }
 
-func (r *OrderRepository) ListOrders(ctx context.Context) ([]order.Order, error) {
-	const orders_query = `
+func (r *OrderRepository) ListOrders(ctx context.Context, params order.ListOrdersParams) (order.ListOrdersResult, error) {
+	const orders_query_start = `
 		SELECT id, total_price, status, created_at
 		FROM orders
-		ORDER BY created_at, id ASC
+	`
+
+	const orders_query_end = `
+		ORDER BY created_at DESC, id DESC
+		LIMIT $%d
 	`
 	const items_query = `
 		SELECT order_id, name, quantity, price
@@ -191,18 +196,47 @@ func (r *OrderRepository) ListOrders(ctx context.Context) ([]order.Order, error)
 
 	tx, err := r.db.BeginTxx(queryCtx, nil)
 	if err != nil {
-		return []order.Order{}, err
+		return order.ListOrdersResult{}, err
 	}
 	defer tx.Rollback()
 
 	orders := make([]order.Order, 0)
+	var result order.ListOrdersResult
 
-	if err := tx.SelectContext(queryCtx, &orders, orders_query); err != nil {
-		return []order.Order{}, fmt.Errorf("list orders: %w", err)
+	var conditions []string
+	var args []any
+
+	// заготовка под фильтры
+	if params.Cursor != nil {
+		args = append(args, params.Cursor.LastCreatedAt, params.Cursor.LastID)
+
+		conditions = append(
+			conditions,
+			fmt.Sprintf("(created_at, id) < ($%d, $%d)", len(args)-1, len(args)),
+		)
+	}
+
+	args = append(args, params.Limit+1)
+
+	var where string
+	if len(conditions) != 0 {
+		where = " WHERE " + strings.Join(conditions, " AND ")
+	}
+	query := orders_query_start + where + fmt.Sprintf(orders_query_end, len(args))
+
+	if err := tx.SelectContext(queryCtx, &orders, query, args...); err != nil {
+		return order.ListOrdersResult{}, fmt.Errorf("list orders: %w", err)
 	}
 
 	if len(orders) == 0 {
-		return orders, nil
+		result.Orders = orders
+		return result, nil
+	}
+
+	if len(orders) > params.Limit {
+		o := &orders[params.Limit-1]
+		result.NextCursor = &order.ListOrdersCursor{LastCreatedAt: o.CreatedAt, LastID: o.ID}
+		orders = orders[:params.Limit]
 	}
 
 	ids := make([]int64, len(orders))
@@ -219,7 +253,7 @@ func (r *OrderRepository) ListOrders(ctx context.Context) ([]order.Order, error)
 
 	items := make([]itemRow, 0)
 	if err := tx.SelectContext(queryCtx, &items, items_query, ids); err != nil {
-		return []order.Order{}, fmt.Errorf("get items: %w", err)
+		return order.ListOrdersResult{}, fmt.Errorf("get items: %w", err)
 	}
 
 	type historyRow struct {
@@ -229,11 +263,11 @@ func (r *OrderRepository) ListOrders(ctx context.Context) ([]order.Order, error)
 
 	history := make([]historyRow, 0)
 	if err := tx.SelectContext(queryCtx, &history, history_query, ids); err != nil {
-		return []order.Order{}, fmt.Errorf("get history: %w", err)
+		return order.ListOrdersResult{}, fmt.Errorf("get history: %w", err)
 	}
 
 	if err := tx.Commit(); err != nil {
-		return []order.Order{}, err
+		return order.ListOrdersResult{}, err
 	}
 
 	for _, row := range items {
@@ -246,7 +280,8 @@ func (r *OrderRepository) ListOrders(ctx context.Context) ([]order.Order, error)
 		o.History = append(o.History, row.StatusChange)
 	}
 
-	return orders, nil
+	result.Orders = orders
+	return result, nil
 }
 
 func (r *OrderRepository) UpdateStatus(ctx context.Context, id int64, from, to order.Status) (order.StatusChange, error) {
