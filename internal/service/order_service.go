@@ -86,8 +86,11 @@ func (s *OrderService) GetOrderByID(ctx context.Context, id int64) (order.Order,
 	return o, nil
 }
 
-func (s *OrderService) ListOrders(ctx context.Context) ([]order.Order, error) {
-	return s.repository.ListOrders(ctx)
+func (s *OrderService) ListOrders(ctx context.Context, params order.ListOrdersParams) (order.ListOrdersResult, error) {
+	if params.Limit < 1 || params.Limit > order.MaxPageLimit {
+		return order.ListOrdersResult{}, fmt.Errorf("limit %d: %w", params.Limit, order.ErrInvalidLimit)
+	}
+	return s.repository.ListOrders(ctx, params)
 }
 
 func (s *OrderService) UpdateStatus(ctx context.Context, id int64, status order.Status) (order.Order, error) {

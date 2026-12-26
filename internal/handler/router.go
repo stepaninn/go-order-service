@@ -15,7 +15,7 @@ import (
 type OrderService interface {
 	CreateOrder(ctx context.Context, input order.CreateOrderInput) (order.Order, error)
 	GetOrderByID(ctx context.Context, id int64) (order.Order, error)
-	ListOrders(ctx context.Context) ([]order.Order, error)
+	ListOrders(ctx context.Context, params order.ListOrdersParams) (order.ListOrdersResult, error)
 	UpdateStatus(ctx context.Context, id int64, status order.Status) (order.Order, error)
 	History(ctx context.Context, id int64) ([]order.StatusChange, error)
 }

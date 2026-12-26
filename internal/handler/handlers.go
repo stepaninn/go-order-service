@@ -2,8 +2,12 @@ package handler
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"example.com/order-service/internal/order"
@@ -126,8 +130,40 @@ func (h *Handler) getOrderByID(w http.ResponseWriter, r *http.Request) {
 // @Failure 503 {object} errorResponse "Server temporarily unavailable (OPERATION_TIMEOUT)"
 // @Router /api/v1/orders [get]
 func (h *Handler) listOrders(w http.ResponseWriter, r *http.Request) {
-	orders, err := h.service.ListOrders(r.Context())
+	query := r.URL.Query()
+
+	limit, err := parseLimit(query)
+	if err != nil {
+		h.writeJSON(w, r, http.StatusBadRequest, errorResponse{
+			Error: "limit must be positive integer",
+			Code:  "INVALID_LIMIT",
+		})
+		return
+	}
+
+	requestCursor, err := parseCursor(query)
+	if err != nil {
+		h.writeJSON(w, r, http.StatusBadRequest, errorResponse{
+			Error: "invalid cursor",
+			Code:  "INVALID_CURSOR",
+		})
+		return
+	}
+
+	params := order.ListOrdersParams{
+		Limit:  limit,
+		Cursor: requestCursor,
+	}
+
+	result, err := h.service.ListOrders(r.Context(), params)
 	if err != nil && h.handleContextError(w, r, err) {
+		return
+	}
+	if errors.Is(err, order.ErrInvalidLimit) {
+		h.writeJSON(w, r, http.StatusBadRequest, errorResponse{
+			Error: fmt.Sprintf("limit must be beetween 1 and %d", order.MaxPageLimit),
+			Code:  "INVALID_LIMIT",
+		})
 		return
 	}
 	if err != nil {
@@ -140,7 +176,91 @@ func (h *Handler) listOrders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h.writeJSON(w, r, http.StatusOK, orders)
+	nextCursor := result.NextCursor
+
+	var encodedNextCursor string
+	if nextCursor != nil {
+		encodedNextCursor, err = encodeCursor(*nextCursor)
+		if err != nil {
+			h.logger.ErrorContext(r.Context(), "encode cursos failed", "error", err, "request_id", RequestID(r.Context()))
+
+			h.writeJSON(w, r, http.StatusInternalServerError, errorResponse{
+				Error: "internal server error",
+				Code:  "INTERNAL_ERROR",
+			})
+			return
+		}
+	}
+
+	type ListOrdersOutput struct {
+		Orders     []order.Order `json:"orders"`
+		NextCursor *string       `json:"next_cursor"`
+		HasMore    bool          `json:"has_more"`
+	}
+
+	var output ListOrdersOutput
+	output.Orders = result.Orders
+	if encodedNextCursor != "" {
+		output.NextCursor = &encodedNextCursor
+	}
+	output.HasMore = result.NextCursor != nil
+	h.writeJSON(w, r, http.StatusOK, output)
+}
+
+func parseLimit(query url.Values) (int, error) {
+	if !query.Has("limit") {
+		return order.DefaultPageLimit, nil
+	}
+
+	limit, err := strconv.Atoi(query.Get("limit"))
+	if err != nil {
+		return 0, fmt.Errorf("parser limit: %w", err)
+	}
+
+	return limit, nil
+}
+
+func parseCursor(query url.Values) (*order.ListOrdersCursor, error) {
+	if !query.Has("cursor") {
+		return nil, nil
+	}
+
+	rawCursor := query.Get("cursor")
+	if rawCursor == "" {
+		return nil, errors.New("empty cursor")
+	}
+
+	var cursor order.ListOrdersCursor
+	if err := decodeCursor(rawCursor, &cursor); err != nil {
+		return nil, fmt.Errorf("parse cursor: %w", err)
+	}
+
+	if cursor.LastCreatedAt.IsZero() || cursor.LastID <= 0 {
+		return nil, errors.New("invalid cursor")
+	}
+
+	return &cursor, nil
+}
+
+func encodeCursor(cursor order.ListOrdersCursor) (string, error) {
+	raw, err := json.Marshal(cursor)
+	if err != nil {
+		return "", fmt.Errorf("marshal json: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(raw), nil
+}
+
+func decodeCursor(encoded string, cursor *order.ListOrdersCursor) error {
+	raw, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil {
+		return fmt.Errorf("decode base64: %w", err)
+	}
+
+	if err := json.Unmarshal(raw, cursor); err != nil {
+		return fmt.Errorf("unmarshal json: %w", err)
+	}
+
+	return nil
 }
 
 // @Summary Update order status
