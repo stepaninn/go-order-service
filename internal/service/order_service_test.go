@@ -19,6 +19,8 @@ type testRepository struct {
 	order.Repository
 	orders      []order.Order
 	listErr     error
+	listParams  *order.ListOrdersParams
+	nextCursor  *order.ListOrdersCursor
 	createErr   error
 	storedOrder order.Order
 	getErr      error
@@ -64,8 +66,9 @@ func (r *testRepository) CreateOrder(ctx context.Context, value order.Order) (or
 	return value, nil
 }
 
-func (r *testRepository) ListOrders(ctx context.Context) ([]order.Order, error) {
-	return r.orders, r.listErr
+func (r *testRepository) ListOrders(_ context.Context, params order.ListOrdersParams) (order.ListOrdersResult, error) {
+	r.listParams = &params
+	return order.ListOrdersResult{Orders: r.orders, NextCursor: r.nextCursor}, r.listErr
 }
 
 func TestListOrders(t *testing.T) {
@@ -110,7 +113,7 @@ func TestListOrders(t *testing.T) {
 				listErr: tt.wantErr,
 			}, slog.Default(), &testPool{})
 
-			orders, err := svc.ListOrders(ctx)
+			result, err := svc.ListOrders(ctx, order.ListOrdersParams{Limit: 20})
 
 			if tt.wantErr != nil {
 				assert.ErrorIs(t, err, tt.wantErr)
@@ -118,7 +121,7 @@ func TestListOrders(t *testing.T) {
 			}
 
 			require.NoError(t, err)
-			assert.Equal(t, tt.orders, orders)
+			assert.Equal(t, tt.orders, result.Orders)
 		})
 	}
 }
@@ -566,4 +569,21 @@ func TestSubmitFailureKeepsCreatedOrder(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(42), created.ID)
 	require.Equal(t, []order.Order{created}, pool.submitted)
+}
+
+func TestListOrdersLimits(t *testing.T) {
+	for _, limit := range []int{-1, 0, 1, 100, 101} {
+		repo := &testRepository{nextCursor: &order.ListOrdersCursor{LastID: 5, LastCreatedAt: time.Unix(100, 0)}}
+		svc := service.NewOrderService(repo, slog.Default(), &testPool{})
+		params := order.ListOrdersParams{Limit: limit, Cursor: &order.ListOrdersCursor{LastID: 8, LastCreatedAt: time.Unix(200, 0)}}
+		result, err := svc.ListOrders(context.Background(), params)
+		if limit < 1 || limit > 100 {
+			require.ErrorIs(t, err, order.ErrInvalidLimit, "limit=%d", limit)
+			require.Nil(t, repo.listParams)
+			continue
+		}
+		require.NoError(t, err)
+		require.Equal(t, &params, repo.listParams)
+		require.Equal(t, repo.nextCursor, result.NextCursor)
+	}
 }
