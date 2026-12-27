@@ -297,3 +297,30 @@ func TestListOrdersPaginationHTTP(t *testing.T) {
 		})
 	}
 }
+
+func TestListOrdersInvalidFiltersHTTP(t *testing.T) {
+	repo := &repository{}
+	router, tokens := newTestRouter(t, repo)
+	token, err := tokens.Issue("student")
+	require.NoError(t, err)
+
+	for _, query := range []string{
+		"status=unknown",
+		"status=new&status=completed",
+		"created_from=yesterday",
+		"created_to=2026-01-01",
+		"created_from=2026-01-02T00:00:00Z&created_to=2026-01-01T00:00:00Z",
+		"created_from=2026-01-01T00:00:00Z&created_to=2026-01-01T00:00:00Z",
+	} {
+		t.Run(query, func(t *testing.T) {
+			repo.listParams = nil
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/orders?"+query, nil)
+			req.Header.Set("Authorization", "Bearer "+token)
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+
+			require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+			require.Nil(t, repo.listParams)
+		})
+	}
+}
