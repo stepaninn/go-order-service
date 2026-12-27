@@ -134,8 +134,9 @@ paths:
   /api/v1/orders:
     get:
       description: |-
-        Return one page of orders, newest first. Orders with the same creation time are sorted by descending ID
-        Omit cursor for the first page. While has_more is true, pass next_cursor unchanged as cursor in the next request
+        Orders are sorted by creation time, newest first, then by descending ID
+        All supplied filters apply together. Specify each parameter at most once. If both timestamps are supplied, created_from must be earlier than created_to
+        Omit cursor for the first page. While has_more is true, pass next_cursor unchanged as cursor and repeat the same filters. You can change limit
       parameters:
       - default: 20
         description: Maximum number of orders per page
@@ -148,6 +149,27 @@ paths:
         in: query
         name: cursor
         type: string
+      - description: Current order status
+        enum:
+        - new
+        - processing
+        - completed
+        - cancelled
+        in: query
+        name: status
+        type: string
+      - description: Include orders created at or after this RFC 3339 timestamp
+        example: "2026-01-01T00:00:00Z"
+        format: date-time
+        in: query
+        name: created_from
+        type: string
+      - description: Include orders created before this RFC 3339 timestamp
+        example: "2026-02-01T00:00:00Z"
+        format: date-time
+        in: query
+        name: created_to
+        type: string
       produces:
       - application/json
       responses:
@@ -156,7 +178,8 @@ paths:
           schema:
             $ref: '#/definitions/handler.ListOrdersOutput'
         "400":
-          description: Invalid limit or cursor (INVALID_LIMIT, INVALID_CURSOR)
+          description: Invalid page size (INVALID_LIMIT), invalid filters (INVALID_FILTER),
+            or invalid cursor or filter mismatch (INVALID_CURSOR)
           schema:
             $ref: '#/definitions/handler.errorResponse'
         "401":

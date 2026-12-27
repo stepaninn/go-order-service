@@ -74,7 +74,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Return one page of orders, newest first. Orders with the same creation time are sorted by descending ID\nOmit cursor for the first page. While has_more is true, pass next_cursor unchanged as cursor in the next request",
+                "description": "Orders are sorted by creation time, newest first, then by descending ID\nAll supplied filters apply together. Specify each parameter at most once. If both timestamps are supplied, created_from must be earlier than created_to\nOmit cursor for the first page. While has_more is true, pass next_cursor unchanged as cursor and repeat the same filters. You can change limit",
                 "produces": [
                     "application/json"
                 ],
@@ -97,6 +97,34 @@ const docTemplate = `{
                         "description": "Opaque next_cursor from the previous page",
                         "name": "cursor",
                         "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "new",
+                            "processing",
+                            "completed",
+                            "cancelled"
+                        ],
+                        "type": "string",
+                        "description": "Current order status",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "format": "date-time",
+                        "example": "2026-01-01T00:00:00Z",
+                        "description": "Include orders created at or after this RFC 3339 timestamp",
+                        "name": "created_from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "format": "date-time",
+                        "example": "2026-02-01T00:00:00Z",
+                        "description": "Include orders created before this RFC 3339 timestamp",
+                        "name": "created_to",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -107,7 +135,7 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "Invalid limit or cursor (INVALID_LIMIT, INVALID_CURSOR)",
+                        "description": "Invalid page size (INVALID_LIMIT), invalid filters (INVALID_FILTER), or invalid cursor or filter mismatch (INVALID_CURSOR)",
                         "schema": {
                             "$ref": "#/definitions/handler.errorResponse"
                         }

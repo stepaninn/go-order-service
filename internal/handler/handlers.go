@@ -125,15 +125,19 @@ type ListOrdersOutput struct {
 }
 
 // @Summary List orders
-// @Description Return one page of orders, newest first. Orders with the same creation time are sorted by descending ID
-// @Description Omit cursor for the first page. While has_more is true, pass next_cursor unchanged as cursor in the next request
+// @Description Orders are sorted by creation time, newest first, then by descending ID
+// @Description All supplied filters apply together. Specify each parameter at most once. If both timestamps are supplied, created_from must be earlier than created_to
+// @Description Omit cursor for the first page. While has_more is true, pass next_cursor unchanged as cursor and repeat the same filters. You can change limit
 // @Tags orders
 // @Security BearerAuth
 // @Produce json
 // @Param limit query int false "Maximum number of orders per page" minimum(1) maximum(100) default(20)
 // @Param cursor query string false "Opaque next_cursor from the previous page"
+// @Param status query string false "Current order status" Enums(new, processing, completed, cancelled)
+// @Param created_from query string false "Include orders created at or after this RFC 3339 timestamp" Format(date-time) example(2026-01-01T00:00:00Z)
+// @Param created_to query string false "Include orders created before this RFC 3339 timestamp" Format(date-time) example(2026-02-01T00:00:00Z)
 // @Success 200 {object} ListOrdersOutput "Page of orders"
-// @Failure 400 {object} errorResponse "Invalid limit or cursor (INVALID_LIMIT, INVALID_CURSOR)"
+// @Failure 400 {object} errorResponse "Invalid page size (INVALID_LIMIT), invalid filters (INVALID_FILTER), or invalid cursor or filter mismatch (INVALID_CURSOR)"
 // @Failure 401 {object} errorResponse "Missing, invalid or expired Bearer token (UNAUTHORIZED)"
 // @Failure 500 {object} errorResponse "Internal server error (INTERNAL_ERROR)"
 // @Failure 503 {object} errorResponse "Server temporarily unavailable (OPERATION_TIMEOUT)"
@@ -249,10 +253,6 @@ func parseLimit(query url.Values) (int, error) {
 }
 
 func parseFilter(query url.Values) (order.Filter, error) {
-	if !query.Has("status") && !query.Has("created_from") && !query.Has("created_to") {
-		return order.Filter{}, nil
-	}
-
 	var res order.Filter
 
 	if values, ok := query["status"]; ok {
