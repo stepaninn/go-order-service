@@ -90,6 +90,13 @@ func (s *OrderService) ListOrders(ctx context.Context, params order.ListOrdersPa
 	if params.Limit < 1 || params.Limit > order.MaxPageLimit {
 		return order.ListOrdersResult{}, fmt.Errorf("limit %d: %w", params.Limit, order.ErrInvalidLimit)
 	}
+	if params.Filter.Status != nil && !params.Filter.Status.Valid() {
+		return order.ListOrdersResult{}, fmt.Errorf("status %s: %w", *params.Filter.Status, order.ErrInvalidFilter)
+	}
+	if params.Filter.CreatedFrom != nil && params.Filter.CreatedTo != nil &&
+		!params.Filter.CreatedFrom.Before(*params.Filter.CreatedTo) {
+		return order.ListOrdersResult{}, fmt.Errorf("time from: %v; to: %v: %w", *params.Filter.CreatedFrom, *params.Filter.CreatedTo, order.ErrInvalidFilter)
+	}
 	return s.repository.ListOrders(ctx, params)
 }
 
