@@ -16,16 +16,14 @@ type pageToken struct {
 }
 
 func parseCursor(query url.Values, filter order.Filter) (*order.ListOrdersCursor, error) {
-	if !query.Has("cursor") {
-		return nil, nil
-	}
-
 	rawCursor := ""
 	if values, ok := query["cursor"]; ok {
 		if len(values) > 1 {
 			return nil, errors.New("cursor must be specified once")
 		}
 		rawCursor = values[0]
+	} else {
+		return nil, nil
 	}
 
 	if rawCursor == "" {
