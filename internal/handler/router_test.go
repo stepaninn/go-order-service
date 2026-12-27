@@ -279,6 +279,25 @@ func TestListOrdersPaginationHTTP(t *testing.T) {
 		require.Equal(t, &order.ListOrdersParams{Limit: 1, Cursor: first}, repo.listParams)
 		require.JSONEq(t, `{"orders":[],"next_cursor":null,"has_more":false}`, string(body))
 	})
+
+	t.Run("cursor with different status", func(t *testing.T) {
+		stamp := time.Date(2026, 1, 4, 0, 0, 0, 0, time.UTC)
+		repo.stored = order.Order{ID: 4, CreatedAt: stamp, Status: order.StatusNew}
+		repo.nextCursor = &order.ListOrdersCursor{LastID: 4, LastCreatedAt: stamp}
+
+		const dates = "&created_from=2026-01-02T00:00:00Z&created_to=2026-01-05T00:00:00Z"
+		var page handler.ListOrdersOutput
+		body := get(t, "?status=new"+dates, 200)
+		require.NoError(t, json.Unmarshal(body, &page))
+		require.NotNil(t, page.NextCursor)
+
+		repo.nextCursor = nil
+		get(t, "?status=new"+dates+"&cursor="+*page.NextCursor, 200)
+		repo.listParams = nil
+		get(t, "?status=completed"+dates+"&cursor="+*page.NextCursor, 400)
+		require.Nil(t, repo.listParams)
+	})
+
 	encode := func(raw string) string { return base64.RawURLEncoding.EncodeToString([]byte(raw)) }
 	for _, query := range []string{"limit=", "limit=abc", "limit=0", "limit=-1", "limit=101", "cursor=", "cursor=***", "cursor=" + encode("{"), "cursor=" + encode("{}"), "cursor=" + encode("null"), "cursor=" + encode(`{"LastID":7}`), "cursor=" + encode(`{"LastID":-1,"LastCreatedAt":"2026-01-01T00:00:00Z"}`)} {
 		t.Run(query, func(t *testing.T) {
