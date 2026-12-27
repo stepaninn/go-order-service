@@ -25,6 +25,7 @@ var (
 	ErrInvalidStatus           = errors.New("invalid status")
 	ErrInvalidStatusTransition = errors.New("invalid status transition")
 	ErrInvalidLimit            = errors.New("limit must be positive integer")
+	ErrInvalidFilter           = errors.New("invalid filter parameters")
 )
 
 func (s Status) Valid() bool {
@@ -69,9 +70,41 @@ type ListOrdersCursor struct {
 	LastID        int64
 }
 
+type Filter struct {
+	Status      *Status
+	CreatedFrom *time.Time
+	CreatedTo   *time.Time
+}
+
+func (f1 Filter) Equal(f2 Filter) bool {
+	if (f1.Status == nil) != (f2.Status == nil) {
+		return false
+	}
+	if f1.Status != nil && *f1.Status != *f2.Status {
+		return false
+	}
+
+	if (f1.CreatedFrom == nil) != (f2.CreatedFrom == nil) {
+		return false
+	}
+	if (f1.CreatedFrom != nil) && !f1.CreatedFrom.Equal(*f2.CreatedFrom) {
+		return false
+	}
+
+	if (f1.CreatedTo == nil) != (f2.CreatedTo == nil) {
+		return false
+	}
+	if (f1.CreatedTo != nil) && !f1.CreatedTo.Equal(*f2.CreatedTo) {
+		return false
+	}
+
+	return true
+}
+
 type ListOrdersParams struct {
 	Limit  int
 	Cursor *ListOrdersCursor
+	Filter Filter
 }
 
 type ListOrdersResult struct {

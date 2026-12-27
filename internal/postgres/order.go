@@ -203,18 +203,7 @@ func (r *OrderRepository) ListOrders(ctx context.Context, params order.ListOrder
 	orders := make([]order.Order, 0)
 	var result order.ListOrdersResult
 
-	var conditions []string
-	var args []any
-
-	// заготовка под фильтры
-	if params.Cursor != nil {
-		args = append(args, params.Cursor.LastCreatedAt, params.Cursor.LastID)
-
-		conditions = append(
-			conditions,
-			fmt.Sprintf("(created_at, id) < ($%d, $%d)", len(args)-1, len(args)),
-		)
-	}
+	conditions, args := buildConditions(params)
 
 	args = append(args, params.Limit+1)
 
@@ -282,6 +271,43 @@ func (r *OrderRepository) ListOrders(ctx context.Context, params order.ListOrder
 
 	result.Orders = orders
 	return result, nil
+}
+
+func buildConditions(params order.ListOrdersParams) (conditions []string, args []any) {
+	if params.Filter.Status != nil {
+		args = append(args, *params.Filter.Status)
+
+		conditions = append(
+			conditions,
+			fmt.Sprintf("status = $%d", len(args)),
+		)
+	}
+	if params.Filter.CreatedFrom != nil {
+		args = append(args, *params.Filter.CreatedFrom)
+
+		conditions = append(
+			conditions,
+			fmt.Sprintf("created_at >= $%d", len(args)),
+		)
+	}
+	if params.Filter.CreatedTo != nil {
+		args = append(args, *params.Filter.CreatedTo)
+
+		conditions = append(
+			conditions,
+			fmt.Sprintf("created_at < $%d", len(args)),
+		)
+	}
+	if params.Cursor != nil {
+		args = append(args, params.Cursor.LastCreatedAt, params.Cursor.LastID)
+
+		conditions = append(
+			conditions,
+			fmt.Sprintf("(created_at, id) < ($%d, $%d)", len(args)-1, len(args)),
+		)
+	}
+
+	return conditions, args
 }
 
 func (r *OrderRepository) UpdateStatus(ctx context.Context, id int64, from, to order.Status) (order.StatusChange, error) {
