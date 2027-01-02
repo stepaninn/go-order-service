@@ -63,7 +63,7 @@ protoc -I proto \
   proto/orders/v1/orders.proto
 ```
 
-После изменения аннотаций HTTP-обработчиков команда `go generate .` обновляет [Swagger](swagger.yaml)
+После изменения аннотаций HTTP-обработчиков команда `go generate .` обновляет [Swagger](../gen/swagger/swagger.yaml)
 
 ## Логи и остановка
 

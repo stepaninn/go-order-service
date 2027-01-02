@@ -5,7 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 
-	_ "example.com/order-service/docs"
+	_ "example.com/order-service/gen/swagger"
 	"example.com/order-service/internal/auth"
 	"example.com/order-service/internal/order"
 	"github.com/go-chi/chi/v5"
